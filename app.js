@@ -3456,14 +3456,14 @@ async function generatePayrollExcel(meta, rows) {
   ];
 
   ws.mergeCells('A1:K1');
-  ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM TIM ${String(meta.judulTim || '').trim().toUpperCase()}`;
-  ws.getCell('A1').font = { bold: true, size: 10.5 };
+  ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM ${String(meta.judulTim || '').trim().toUpperCase()}`;
+  ws.getCell('A1').font = { bold: false, size: 10.5 };
   ws.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   ws.getRow(1).height = 28;
 
   ws.mergeCells('A2:K2');
   ws.getCell('A2').value = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
-  ws.getCell('A2').font = { size: 9.5 };
+  ws.getCell('A2').font = { bold: false, size: 9.5 };
   ws.getCell('A2').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   ws.getRow(2).height = 18;
 
@@ -3527,14 +3527,14 @@ async function generatePayrollExcel(meta, rows) {
   ws.getCell(`B${sig}`).value = 'Setuju Dibayar:';
   ws.getCell(`B${sig + 1}`).value = 'Pejabat Pembuat Komitmen';
   ws.getCell(`B${sig + 5}`).value = meta.namaPpk;
-  ws.getCell(`B${sig + 5}`).font = { bold: true };
   ws.getCell(`B${sig + 6}`).value = `NIP. ${meta.nipPpk}`;
   ws.getCell(`G${sig}`).value = 'Lunas Dibayar';
   ws.getCell(`G${sig + 1}`).value = 'Bendahara,';
   ws.getCell(`G${sig + 5}`).value = meta.namaBendahara;
-  ws.getCell(`G${sig + 5}`).font = { bold: true };
   ws.getCell(`G${sig + 6}`).value = `NIP. ${meta.nipBendahara}`;
-
+  [`B${sig}`, `B${sig + 1}`, `B${sig + 5}`, `B${sig + 6}`, `G${sig}`, `G${sig + 1}`, `G${sig + 5}`, `G${sig + 6}`].forEach(ref => {
+    ws.getCell(ref).font = { bold: true };
+  });
   const buf = await wb.xlsx.writeBuffer();
   downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${meta.filePrefix}.xlsx`);
 }
