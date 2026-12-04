@@ -1,24 +1,23 @@
 /* ==========================================================================
-   SISTEM PEMBUATAN LAPORAN KEGIATAN UMUM + DAFTAR HADIR + DAFTAR BAYAR
+   SISTEM PEMBUATAN LAPORAN KEGIATAN UMUM + DAFTAR HADIR + DAFTAR BAYAR (V2.1)
    ========================================================================== */
 
 const API_URL = 'https://script.google.com/macros/s/AKfycbyX3bVtMGhQE3gYne279OR9VClJ5QYa6cQtGA7flw5WCJN2tSxchxkPYMLmhVieSNZZ/exec';
 const IDLE_LIMIT_MS = 20 * 60 * 1000; // 20 Menit
 const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
-const CHUNK_CHAR_SIZE = 1200000; // ~1.2 MB base64 per chunk
+const CHUNK_CHAR_SIZE = 1200000;
 
 const STORAGE_KEY_SESSION = 'unima_lapkeg_session_v2';
 const STORAGE_KEY_IDLE = 'unima_lapkeg_last_activity_v2';
 
-// Global State
 const STATE = {
   token: null,
   user: null,
   coverLogoId: '',
   coverLogoDataUrl: '',
   reportsCache: [],
-  skMedia: [],        // [{ fileId, name, dataUrl }]
-  lampiranMedia: [],  // [{ fileId, name, caption, dataUrl }]
+  skMedia: [],
+  lampiranMedia: [],
   idleInterval: null
 };
 
@@ -33,7 +32,7 @@ const GOLONGAN_OPTIONS = [
   'PPPK', 'Honorer'
 ];
 
-// ==================== INDEXEDDB MEDIA CACHE (SUPER CEPAT) ====================
+// ==================== INDEXEDDB MEDIA CACHE ====================
 const MediaCacheDB = {
   dbPromise: null,
   open() {
@@ -99,7 +98,7 @@ async function apiCall(action, payload = {}, silent = false) {
   return data;
 }
 
-// ==================== UI HELPERS ====================
+// ==================== UI & FORMAT HELPERS ====================
 function showToast(msg, type = 'info') {
   const wrap = document.getElementById('toast-container');
   const el = document.createElement('div');
@@ -126,6 +125,10 @@ function setLoading(show, text = 'Memproses...', percent = null) {
 
 function escapeHtml(s) {
   return String(s || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function normKey(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
 function formatTanggalIndo(dateStr, withDay = true) {
@@ -161,7 +164,71 @@ function getTaxRate(pangkat, golongan) {
   if (/(HONORER|NON[\s-]?PNS|PPPK|PPK|KONTRAK)/.test(combined)) return 0;
   if (/(^|[^A-Z])IV(\s*\/\s*[A-E]|[^A-Z]|$)/.test(combined)) return 0.15;
   if (/(^|[^A-Z])III(\s*\/\s*[A-D]|[^A-Z]|$)/.test(combined)) return 0.05;
-  return 0; // Golongan II, I, dll -> 0%
+  return 0;
+}
+
+// ==================== PDF JUSTIFY & WORD-WRAP HELPERS (TRUE JUSTIFY) ====================
+function wrapParagraphLines(doc, text, firstLineW, otherLineW) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const lines = [];
+  let current = '';
+  let maxW = firstLineW;
+
+  for (const w of words) {
+    const candidate = current ? (current + ' ' + w) : w;
+    if (doc.getTextWidth(candidate) <= maxW) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = w;
+        maxW = otherLineW;
+      } else {
+        // Kata sangat panjang -> potong dengan splitTextToSize
+        const parts = doc.splitTextToSize(w, maxW);
+        for (let i = 0; i < parts.length - 1; i++) {
+          lines.push(parts[i]);
+          maxW = otherLineW;
+        }
+        current = parts[parts.length - 1];
+      }
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function drawJustifiedLine(doc, line, x, y, maxWidth) {
+  const words = String(line || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length <= 1) {
+    doc.text(line, x, y);
+    return;
+  }
+  let wordsWidth = 0;
+  for (const w of words) wordsWidth += doc.getTextWidth(w);
+  const gap = (maxWidth - wordsWidth) / (words.length - 1);
+  if (gap <= 0 || gap > 10) {
+    doc.text(line, x, y);
+    return;
+  }
+  let cx = x;
+  for (const w of words) {
+    doc.text(w, cx, y);
+    cx += doc.getTextWidth(w) + gap;
+  }
+}
+
+function drawJustifiedBlock(doc, text, x, startY, maxWidth, lineHeight) {
+  const lines = wrapParagraphLines(doc, text, maxWidth, maxWidth);
+  let y = startY;
+  lines.forEach((ln, idx) => {
+    const isLast = idx === lines.length - 1;
+    if (isLast) doc.text(ln, x, y);
+    else drawJustifiedLine(doc, ln, x, y, maxWidth);
+    y += lineHeight;
+  });
+  return y;
 }
 
 // ==================== AUTH & 20-MINUTE IDLE TIMEOUT ====================
@@ -232,7 +299,6 @@ function initAuthUI() {
         STATE.user = saved.user;
         STATE.coverLogoId = saved.coverLogoId || '';
         enterAppShell();
-        // Validasi silent di background agar refresh instan 0ms
         apiCall('validateSession', {}, true).then(res => {
           STATE.user = res.user;
           STATE.coverLogoId = res.coverLogoId || '';
@@ -276,7 +342,6 @@ function updateUserSidebar() {
 }
 
 async function preloadCoverLogo() {
-  // 1. Cek dari Drive setting Admin
   if (STATE.coverLogoId) {
     const cached = await MediaCacheDB.get(STATE.coverLogoId);
     if (cached) {
@@ -294,7 +359,6 @@ async function preloadCoverLogo() {
       }
     } catch (e) {}
   }
-  // 2. Fallback: coba ambil logo-unima.png dari repository GitHub / Cloudflare Pages
   try {
     const resp = await fetch('logo-unima.png');
     if (resp.ok) {
@@ -311,7 +375,7 @@ function updateAdminLogoPreview(src) {
   if (img && src) { img.src = src; img.style.display = 'block'; }
 }
 
-// ==================== NAVIGASI SPA INSTAN ====================
+// ==================== NAVIGASI SPA ====================
 function switchView(viewName) {
   document.querySelectorAll('.view-section').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
@@ -535,7 +599,6 @@ async function uploadDataUrlToDrive(dataUrl, filename, mimeType, category, onPro
     return res.fileId;
   }
 
-  // Chunked upload otomatis jika > 1.2MB
   const uploadId = 'UP_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   const totalChunks = Math.ceil(base64.length / CHUNK_CHAR_SIZE);
   const tempIds = [];
@@ -554,14 +617,12 @@ async function uploadDataUrlToDrive(dataUrl, filename, mimeType, category, onPro
 async function handleSkFileUpload(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
-
   for (const f of files) {
     if (f.size > MAX_UPLOAD_BYTES) {
       showToast(`File ${f.name} melebihi batas 100 MB.`, 'error');
       return;
     }
   }
-
   setLoading(true, 'Memproses file Surat Keputusan...', 5);
   try {
     let processedCount = 0;
@@ -569,7 +630,6 @@ async function handleSkFileUpload(fileList) {
       if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
         if (!window.pdfjsLib) throw new Error('Library PDF.js belum termuat. Refresh halaman.');
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-
         const objUrl = URL.createObjectURL(file);
         const pdf = await pdfjsLib.getDocument(objUrl).promise;
         for (let p = 1; p <= pdf.numPages; p++) {
@@ -616,14 +676,12 @@ async function handleSkFileUpload(fileList) {
 async function handleLampiranFileUpload(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
-
   for (const f of files) {
     if (f.size > MAX_UPLOAD_BYTES) {
       showToast(`File ${f.name} melebihi batas 100 MB.`, 'error');
       return;
     }
   }
-
   setLoading(true, 'Mengoptimalkan & mengunggah foto lampiran...', 10);
   try {
     for (let i = 0; i < files.length; i++) {
@@ -688,7 +746,6 @@ async function ensureMediaDataUrls(mediaRefs) {
     }
   }
   if (missingIds.length) {
-    // Ambil batch per 6 gambar agar cepat & stabil
     for (let i = 0; i < missingIds.length; i += 6) {
       const batch = missingIds.slice(i, i + 6);
       const res = await apiCall('getMediaBatch', { fileIds: batch }, true);
@@ -701,7 +758,7 @@ async function ensureMediaDataUrls(mediaRefs) {
   }
 }
 
-// ==================== DIAGRAM ALUR OTOMATIS (SVG -> PNG HIGH-RES) ====================
+// ==================== DIAGRAM ALUR OTOMATIS (PROPORSIONAL & RATA TENGAH) ====================
 function getDiagramItemsFromForm() {
   const items = [];
   document.querySelectorAll('#list-diagram > .dyn-row').forEach(r => {
@@ -714,7 +771,7 @@ function getDiagramItemsFromForm() {
 }
 
 function wrapSvgText(text, maxChars) {
-  const words = String(text || '').split(/\s+/);
+  const words = String(text || '').split(/\s+/).filter(Boolean);
   const lines = [];
   let cur = '';
   for (const w of words) {
@@ -733,74 +790,75 @@ function buildFlowchartSVG(items, layout = 'vertical') {
   if (!items || !items.length) return null;
 
   const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  let svgWidth = 760;
+  let svgWidth = 680;
   let boxes = [];
   let arrowsSvg = '';
   let totalHeight = 20;
 
   if (layout === 'vertical') {
-    const boxW = 660, x = 50, gapY = 48;
-    let y = 16;
+    // Ukuran kotak proporsional & tidak terlalu besar
+    const boxW = 520, x = (svgWidth - boxW) / 2, gapY = 28;
+    const headH = 26, lineH = 15.5;
+    let y = 10;
     items.forEach((it, idx) => {
-      const descLines = wrapSvgText(it.deskripsi, 78);
-      const boxH = Math.max(76, 42 + descLines.length * 18 + 14);
-      boxes.push({ x, y, w: boxW, h: boxH, judul: it.judul, descLines });
+      const descLines = wrapSvgText(it.deskripsi, 68);
+      const bodyH = Math.max(24, descLines.length * lineH + 14);
+      const boxH = headH + bodyH;
+      boxes.push({ x, y, w: boxW, h: boxH, headH, lineH, judul: it.judul, descLines });
       if (idx < items.length - 1 && it.arrow !== 'none') {
         const cx = x + boxW / 2;
-        const y1 = y + boxH + 4;
-        const y2 = y + boxH + gapY - 6;
-        const dash = it.arrow === 'dashed' ? 'stroke-dasharray="6,4"' : '';
+        const y1 = y + boxH + 2;
+        const y2 = y + boxH + gapY - 5;
+        const dash = it.arrow === 'dashed' ? 'stroke-dasharray="5,3"' : '';
         const markerStart = it.arrow === 'both' ? 'marker-start="url(#arr-up)"' : '';
-        arrowsSvg += `<line x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}" stroke="#1e3a8a" stroke-width="3" ${dash} ${markerStart} marker-end="url(#arr-dn)" />`;
+        arrowsSvg += `<line x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}" stroke="#1e3a8a" stroke-width="2.4" ${dash} ${markerStart} marker-end="url(#arr-dn)" />`;
       }
       y += boxH + gapY;
     });
-    totalHeight = y - gapY + 20;
+    totalHeight = y - gapY + 12;
   } else {
-    // 2 Kolom Alur Ular (Zig-Zag)
-    const boxW = 320, gapX = 64, gapY = 50, marginX = 28;
+    svgWidth = 680;
+    const boxW = 290, gapX = 52, gapY = 32, marginX = (svgWidth - (boxW * 2 + gapX)) / 2;
+    const headH = 25, lineH = 15;
     const rows = Math.ceil(items.length / 2);
-    let y = 16;
+    let y = 10;
     for (let r = 0; r < rows; r++) {
       const i1 = r * 2;
       const i2 = r * 2 + 1;
       const leftToRight = (r % 2 === 0);
-      const firstIdx = leftToRight ? i1 : i2;
-      const secondIdx = leftToRight ? i2 : i1;
-      const d1 = items[i1] ? wrapSvgText(items[i1].deskripsi, 38) : [];
-      const d2 = items[i2] ? wrapSvgText(items[i2].deskripsi, 38) : [];
-      const rowH = Math.max(92, 42 + Math.max(d1.length, d2.length) * 17 + 16);
+      const d1 = items[i1] ? wrapSvgText(items[i1].deskripsi, 36) : [];
+      const d2 = items[i2] ? wrapSvgText(items[i2].deskripsi, 36) : [];
+      const rowH = headH + Math.max(28, Math.max(d1.length, d2.length) * lineH + 14);
 
       if (items[i1]) {
         const bx = leftToRight ? marginX : marginX + boxW + gapX;
-        boxes[i1] = { x: bx, y, w: boxW, h: rowH, judul: items[i1].judul, descLines: d1 };
+        boxes[i1] = { x: bx, y, w: boxW, h: rowH, headH, lineH, judul: items[i1].judul, descLines: d1 };
       }
       if (items[i2]) {
         const bx = leftToRight ? marginX + boxW + gapX : marginX;
-        boxes[i2] = { x: bx, y, w: boxW, h: rowH, judul: items[i2].judul, descLines: d2 };
+        boxes[i2] = { x: bx, y, w: boxW, h: rowH, headH, lineH, judul: items[i2].judul, descLines: d2 };
       }
       y += rowH + gapY;
     }
-    totalHeight = y - gapY + 20;
+    totalHeight = y - gapY + 12;
 
-    // Gambar panah antar kotak
     for (let idx = 0; idx < items.length - 1; idx++) {
       const it = items[idx];
       if (it.arrow === 'none') continue;
       const a = boxes[idx], b = boxes[idx + 1];
       if (!a || !b) continue;
-      const dash = it.arrow === 'dashed' ? 'stroke-dasharray="6,4"' : '';
+      const dash = it.arrow === 'dashed' ? 'stroke-dasharray="5,3"' : '';
       const sameRow = Math.abs(a.y - b.y) < 5;
       if (sameRow) {
         const midY = a.y + a.h / 2;
         if (b.x > a.x) {
-          arrowsSvg += `<line x1="${a.x + a.w + 4}" y1="${midY}" x2="${b.x - 8}" y2="${midY}" stroke="#1e3a8a" stroke-width="3" ${dash} marker-end="url(#arr-dn)" />`;
+          arrowsSvg += `<line x1="${a.x + a.w + 2}" y1="${midY}" x2="${b.x - 6}" y2="${midY}" stroke="#1e3a8a" stroke-width="2.4" ${dash} marker-end="url(#arr-dn)" />`;
         } else {
-          arrowsSvg += `<line x1="${a.x - 4}" y1="${midY}" x2="${b.x + b.w + 8}" y2="${midY}" stroke="#1e3a8a" stroke-width="3" ${dash} marker-end="url(#arr-dn)" />`;
+          arrowsSvg += `<line x1="${a.x - 2}" y1="${midY}" x2="${b.x + b.w + 6}" y2="${midY}" stroke="#1e3a8a" stroke-width="2.4" ${dash} marker-end="url(#arr-dn)" />`;
         }
       } else {
         const cx = a.x + a.w / 2;
-        arrowsSvg += `<line x1="${cx}" y1="${a.y + a.h + 4}" x2="${cx}" y2="${b.y - 8}" stroke="#1e3a8a" stroke-width="3" ${dash} marker-end="url(#arr-dn)" />`;
+        arrowsSvg += `<line x1="${cx}" y1="${a.y + a.h + 2}" x2="${cx}" y2="${b.y - 6}" stroke="#1e3a8a" stroke-width="2.4" ${dash} marker-end="url(#arr-dn)" />`;
       }
     }
   }
@@ -808,24 +866,31 @@ function buildFlowchartSVG(items, layout = 'vertical') {
   let boxesSvg = '';
   boxes.forEach(b => {
     if (!b) return;
+    const cx = b.x + b.w / 2;
+    const bodyTop = b.y + b.headH;
+    const bodyH = b.h - b.headH;
+    const textBlockH = b.descLines.length * b.lineH;
+    const firstLineY = bodyTop + (bodyH - textBlockH) / 2 + b.lineH * 0.78;
+
     boxesSvg += `
-      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8" fill="#f8fafc" stroke="#1e3a8a" stroke-width="2"/>
-      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="32" rx="8" fill="#1e3a8a"/>
-      <rect x="${b.x}" y="${b.y + 22}" width="${b.w}" height="10" fill="#1e3a8a"/>
-      <text x="${b.x + b.w / 2}" y="${b.y + 21}" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="13" font-weight="bold">${esc(b.judul.toUpperCase())}</text>
+      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="7" fill="#f8fafc" stroke="#1e3a8a" stroke-width="1.8"/>
+      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.headH}" rx="7" fill="#1e3a8a"/>
+      <rect x="${b.x}" y="${b.y + b.headH - 8}" width="${b.w}" height="8" fill="#1e3a8a"/>
+      <text x="${cx}" y="${b.y + b.headH * 0.67}" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold">${esc(b.judul.toUpperCase())}</text>
     `;
+    // Deskripsi RATA TENGAH (horizontal & vertikal)
     b.descLines.forEach((ln, li) => {
-      boxesSvg += `<text x="${b.x + 14}" y="${b.y + 52 + li * 17}" fill="#1e293b" font-family="Arial, sans-serif" font-size="12">${esc(ln)}</text>`;
+      boxesSvg += `<text x="${cx}" y="${firstLineY + li * b.lineH}" text-anchor="middle" fill="#1e293b" font-family="Arial, sans-serif" font-size="11">${esc(ln)}</text>`;
     });
   });
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgWidth}" height="${totalHeight}" viewBox="0 0 ${svgWidth} ${totalHeight}">
     <defs>
-      <marker id="arr-dn" markerWidth="10" markerHeight="10" refX="7" refY="3.5" orient="auto">
-        <polygon points="0 0, 9 3.5, 0 7" fill="#1e3a8a"/>
+      <marker id="arr-dn" markerWidth="9" markerHeight="9" refX="6.5" refY="3.2" orient="auto">
+        <polygon points="0 0, 8 3.2, 0 6.4" fill="#1e3a8a"/>
       </marker>
-      <marker id="arr-up" markerWidth="10" markerHeight="10" refX="2" refY="3.5" orient="auto">
-        <polygon points="9 0, 0 3.5, 9 7" fill="#1e3a8a"/>
+      <marker id="arr-up" markerWidth="9" markerHeight="9" refX="1.5" refY="3.2" orient="auto">
+        <polygon points="8 0, 0 3.2, 8 6.4" fill="#1e3a8a"/>
       </marker>
     </defs>
     <rect width="100%" height="100%" fill="#ffffff"/>
@@ -852,7 +917,7 @@ function renderFlowchartPreview() {
 function svgToPngDataUrl(svgObj) {
   return new Promise((resolve) => {
     if (!svgObj) return resolve(null);
-    const scale = 2;
+    const scale = 2.5;
     const img = new Image();
     const svgBlob = new Blob([svgObj.svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(svgBlob);
@@ -1025,13 +1090,12 @@ async function populateFormForEdit(report) {
   renderFlowchartPreview();
   switchView('buat-laporan');
 
-  // Muat thumbnail media secara paralel di background / cepat via cache
   await ensureMediaDataUrls([...STATE.skMedia, ...STATE.lampiranMedia]);
   renderMediaList('sk');
   renderMediaList('lampiran');
 }
 
-// ==================== DAFTAR LAPORAN & SK AUTOCOMPLETE ====================
+// ==================== DAFTAR LAPORAN & KELOMPOK SK (MULTI-KEGIATAN) ====================
 async function loadReportsList(silent = false) {
   if (!silent) setLoading(true, 'Memuat daftar laporan...');
   try {
@@ -1055,26 +1119,53 @@ function populateGroupDropdowns() {
     if (r.nomorSk) nomorSet.add(r.nomorSk);
     if (r.judulSk) judulSet.add(r.judulSk);
     if (r.nomorSk || r.judulSk) {
-      const key = `${r.nomorSk}|||${r.judulSk}`;
-      const existing = groupsMap.get(key) || { nomorSk: r.nomorSk, judulSk: r.judulSk, count: 0 };
-      existing.count++;
-      groupsMap.set(key, existing);
+      // Kelompokkan utama berdasarkan Nomor SK (atau Judul SK jika Nomor SK kosong) agar banyak kegiatan dalam 1 SK pasti menyatu
+      const groupKey = r.nomorSk ? ('NO:' + normKey(r.nomorSk)) : ('JD:' + normKey(r.judulSk));
+      if (!groupsMap.has(groupKey)) {
+        groupsMap.set(groupKey, {
+          nomorSk: r.nomorSk || '',
+          judulSk: r.judulSk || '',
+          tanggalSk: r.tanggalSk || '',
+          sampleReportId: r.id,
+          count: 1
+        });
+      } else {
+        const g = groupsMap.get(groupKey);
+        g.count++;
+        if (!g.judulSk && r.judulSk) g.judulSk = r.judulSk;
+        if (!g.tanggalSk && r.tanggalSk) g.tanggalSk = r.tanggalSk;
+      }
     }
   });
 
   document.getElementById('datalist-nomor-sk').innerHTML = Array.from(nomorSet).map(v => `<option value="${escapeHtml(v)}">`).join('');
   document.getElementById('datalist-judul-sk').innerHTML = Array.from(judulSet).map(v => `<option value="${escapeHtml(v)}">`).join('');
 
+  // Dropdown Cetak Daftar Bayar Per Kelompok
   const sel = document.getElementById('select-kelompok-bayar');
   const prev = sel.value;
   sel.innerHTML = '<option value="">-- Pilih Kelompok SK --</option>';
-  groupsMap.forEach((g, key) => {
+  groupsMap.forEach((g) => {
     const opt = document.createElement('option');
-    opt.value = key;
-    opt.textContent = `${g.judulSk || '(Tanpa Judul SK)'} — SK: ${g.nomorSk || '-'} (${g.count} kegiatan)`;
+    opt.value = `${g.nomorSk}|||${g.judulSk}`;
+    opt.textContent = `[${g.count} Kegiatan] SK: ${g.nomorSk || '-'} — ${g.judulSk || '(Tanpa Judul SK)'}`;
     sel.appendChild(opt);
   });
   if (prev) sel.value = prev;
+
+  // Dropdown Salin Cepat Kelompok SK pada form Buat Laporan
+  const copySel = document.getElementById('select-copy-group');
+  if (copySel) {
+    const prevCopy = copySel.value;
+    copySel.innerHTML = '<option value="">-- Buat Kelompok SK Baru / Pilih Kelompok Tersimpan --</option>';
+    groupsMap.forEach((g) => {
+      const opt = document.createElement('option');
+      opt.value = g.sampleReportId;
+      opt.textContent = `SK: ${g.nomorSk || '-'} — ${g.judulSk || '(Tanpa Judul SK)'} (${g.count} kegiatan)`;
+      copySel.appendChild(opt);
+    });
+    if (prevCopy) copySel.value = prevCopy;
+  }
 }
 
 function renderReportsTable() {
@@ -1168,7 +1259,6 @@ function buildDynamicChapters(report) {
   const chapters = [];
   const letters = ['A', 'B', 'C', 'D', 'E'];
 
-  // BAB I PENDAHULUAN
   const b1 = [];
   if (report.latarBelakang) b1.push({ key: 'latar', title: 'Latar Belakang', type: 'paragraphs', text: report.latarBelakang });
   if ((report.dasarKegiatan || []).length) b1.push({ key: 'dasar', title: 'Dasar Kegiatan', type: 'list', intro: report.dasarIntro, items: report.dasarKegiatan });
@@ -1176,7 +1266,6 @@ function buildDynamicChapters(report) {
   if ((report.manfaatKegiatan || []).length) b1.push({ key: 'manfaat', title: 'Manfaat Kegiatan', type: 'list', intro: report.manfaatIntro, items: report.manfaatKegiatan });
   if (b1.length) chapters.push({ title: 'PENDAHULUAN', subs: b1 });
 
-  // BAB II PELAKSANAAN KEGIATAN
   const b2 = [];
   if ((report.sasaranKegiatan || []).length) b2.push({ key: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', intro: report.sasaranIntro, items: report.sasaranKegiatan });
   const validWaktu = (report.waktuTempat || []).filter(w => w.tanggalMulai || w.tempat);
@@ -1184,20 +1273,17 @@ function buildDynamicChapters(report) {
   if ((report.diagramAlur || []).length) b2.push({ key: 'diagram', title: 'Diagram Alur', type: 'diagram', items: report.diagramAlur, layout: report.diagramLayout || 'vertical' });
   if (b2.length) chapters.push({ title: 'PELAKSANAAN KEGIATAN', subs: b2 });
 
-  // BAB III HASIL PELAKSANAAN KEGIATAN
   const b3 = [];
   if ((report.kegiatanDilaksanakan || []).length) b3.push({ key: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', intro: report.kegiatanIntro, blocks: report.kegiatanDilaksanakan });
   if ((report.konseptual || []).length) b3.push({ key: 'konseptual', title: 'Konseptual', type: 'blocks', intro: report.konseptualIntro, blocks: report.konseptual });
   if ((report.hasilKegiatan || []).length) b3.push({ key: 'hasil', title: 'Hasil Kegiatan', type: 'blocks', intro: '', blocks: report.hasilKegiatan });
   if (b3.length) chapters.push({ title: 'HASIL PELAKSANAAN KEGIATAN', subs: b3 });
 
-  // BAB IV PENUTUP
   const b4 = [];
   if (report.kesimpulan) b4.push({ key: 'kesimpulan', title: 'Kesimpulan', type: 'paragraphs', text: report.kesimpulan });
   if ((report.rekomendasiKebijakan || []).length) b4.push({ key: 'rekomendasi', title: 'Rekomendasi Kebijakan', type: 'list', intro: report.rekomendasiIntro, items: report.rekomendasiKebijakan });
   if (b4.length) chapters.push({ title: 'PENUTUP', subs: b4 });
 
-  // Beri nomor BAB & huruf Sub-Bab dinamis
   chapters.forEach((ch, ci) => {
     ch.babLabel = 'BAB ' + toRomanUpper(ci + 1);
     ch.subs.forEach((s, si) => { s.letter = letters[si] || String(si + 1); });
@@ -1239,7 +1325,6 @@ window.exportReportById = async function (id, format) {
     const report = await fetchFullReport(id);
     if (!validateBeforePrint(report)) return;
 
-    // Muat semua media SK & Lampiran dari cache/Drive
     const skList = (report.skFiles || []).map(f => ({ ...f, dataUrl: '' }));
     const lampList = (report.lampiranFiles || []).map(f => ({ ...f, dataUrl: '' }));
     await ensureMediaDataUrls([...skList, ...lampList]);
@@ -1262,19 +1347,21 @@ window.exportReportById = async function (id, format) {
   }
 };
 
-// -------------------- 1. GENERATOR PDF A4 (DAFTAR ISI & NOMOR HALAMAN OTOMATIS) --------------------
+// -------------------- 1. GENERATOR PDF A4 (SPASI 1,5 | TRUE JUSTIFY | HALAMAN i | DIAGRAM FIT) --------------------
 async function generateReportPDF(report, skList, lampList, diagPng) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = 210, pageH = 297, mL = 25.4, mR = 25.4, mT = 25.4, mB = 25.4;
   const contentW = pageW - mL - mR;
-  const maxY = pageH - mB - 8; // Ruang aman agar tidak pernah menutupi nomor halaman
+  const maxY = pageH - mB - 8;
+  const LINE_H = 6.8;          // Spasi 1,5 untuk Times New Roman 12pt
+  const FIRST_INDENT = 10.0;   // Indentasi baris pertama paragraf (1 cm ke dalam)
 
   const chapters = buildDynamicChapters(report);
-  const tocEntries = []; // { label, pageLabel, indent }
-  const pageFooters = {}; // pageNum -> string
+  const tocEntries = [];
+  const pageFooters = {}; // Cover (halaman 1) sengaja TIDAK diisi agar tanpa nomor halaman
 
-  // === HALAMAN 1: COVER ===
+  // === HALAMAN 1: COVER (TANPA NOMOR HALAMAN) ===
   doc.setFont('times', 'bold');
   doc.setFontSize(18);
   doc.text('LAPORAN KEGIATAN', pageW / 2, 48, { align: 'center' });
@@ -1302,9 +1389,10 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
     : new Date().getFullYear();
   doc.text(String(tahun), pageW / 2, 256, { align: 'center' });
 
-  let romanCounter = 2; // ii, iii, ...
+  // Halaman setelah cover langsung dimulai dari 'i'
+  let romanCounter = 1;
 
-  // === HALAMAN SURAT KEPUTUSAN (1 GAMBAR = 1 HALAMAN, AMAN DARI NOMOR HALAMAN) ===
+  // === SURAT KEPUTUSAN (1 GAMBAR = 1 HALAMAN, AMAN DARI NOMOR HALAMAN) ===
   const validSk = skList.filter(s => s.dataUrl);
   if (validSk.length) {
     const skStartRoman = toRoman(romanCounter);
@@ -1322,7 +1410,7 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
         imgTop = 21;
       }
       const availW = pageW - 24;
-      const availH = pageH - imgTop - 22; // 22mm ruang bawah khusus nomor halaman
+      const availH = pageH - imgTop - 22;
       const dim = await getImageDimensions(validSk[i].dataUrl);
       const scale = Math.min(availW / dim.w, availH / dim.h);
       const iw = dim.w * scale, ih = dim.h * scale;
@@ -1331,14 +1419,14 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
     }
   }
 
-  // === PLACEHOLDER HALAMAN DAFTAR ISI (AKAN DIISI SETELAH HALAMAN ISI SELESAI) ===
+  // === PLACEHOLDER DAFTAR ISI ===
   doc.addPage();
   const tocPageNum = doc.internal.getNumberOfPages();
   const tocRoman = toRoman(romanCounter++);
   pageFooters[tocPageNum] = tocRoman;
   tocEntries.push({ label: 'DAFTAR ISI', pageLabel: tocRoman, bold: true, indent: 0 });
 
-  // === HALAMAN ISI (BAB I - BAB IV, ANGKA ARAB MULAI 1) ===
+  // === HALAMAN ISI (ANGKA ARAB MULAI 1) ===
   let arabicCounter = 0;
   let curY = mT;
 
@@ -1353,20 +1441,47 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
     if (curY + needed > maxY) newArabicPage();
   };
 
-  const writeJustifiedParagraphs = (text, indentLeft = 0) => {
+  // Helper Paragraf Justify + Indentasi Baris Pertama + Spasi 1,5
+  const writeJustifiedParagraphs = (text, indentLeft = 0, useFirstLineIndent = true) => {
     const paras = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
     doc.setFont('times', 'normal');
     doc.setFontSize(12);
+    const fIndent = useFirstLineIndent ? FIRST_INDENT : 0;
+
     paras.forEach(p => {
-      const lines = doc.splitTextToSize(p, contentW - indentLeft);
+      const firstW = contentW - indentLeft - fIndent;
+      const otherW = contentW - indentLeft;
+      const lines = wrapParagraphLines(doc, p, firstW, otherW);
       lines.forEach((ln, li) => {
-        ensureSpace(6.5);
+        ensureSpace(LINE_H);
+        const isFirst = li === 0;
         const isLast = li === lines.length - 1;
-        doc.text(ln, mL + indentLeft, curY, { align: isLast ? 'left' : 'justify', maxWidth: contentW - indentLeft });
-        curY += 6.2;
+        const xPos = mL + indentLeft + (isFirst ? fIndent : 0);
+        const wAvail = isFirst ? firstW : otherW;
+        if (isLast) doc.text(ln, xPos, curY);
+        else drawJustifiedLine(doc, ln, xPos, curY, wAvail);
+        curY += LINE_H;
       });
-      curY += 2.5;
+      curY += 2.2;
     });
+  };
+
+  // Helper Item Bernomor / Bullet Justify + Spasi 1,5
+  const writeJustifiedListItem = (marker, text, markerX, textX) => {
+    doc.setFont('times', 'normal');
+    doc.setFontSize(12);
+    const wAvail = (pageW - mR) - textX;
+    const lines = wrapParagraphLines(doc, text, wAvail, wAvail);
+    ensureSpace(Math.min(lines.length, 2) * LINE_H);
+    doc.text(marker, markerX, curY);
+    lines.forEach((ln, li) => {
+      ensureSpace(LINE_H);
+      const isLast = li === lines.length - 1;
+      if (isLast) doc.text(ln, textX, curY);
+      else drawJustifiedLine(doc, ln, textX, curY, wAvail);
+      curY += LINE_H;
+    });
+    curY += 1.2;
   };
 
   for (const ch of chapters) {
@@ -1376,35 +1491,31 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
     doc.setFont('times', 'bold');
     doc.setFontSize(13);
     doc.text(ch.babLabel, pageW / 2, curY, { align: 'center' });
-    curY += 6.5;
+    curY += 6.8;
     doc.text(ch.title, pageW / 2, curY, { align: 'center' });
     curY += 10;
 
     for (const sub of ch.subs) {
-      ensureSpace(16);
+      // Khusus Diagram Alur: pastikan jika ruang tersisa terlalu kecil (<62mm), judul ikut pindah bersama diagram agar tidak ada ruang kosong di bawah judul
+      if (sub.type === 'diagram' && diagPng) {
+        if (maxY - curY < 62) newArabicPage();
+      } else {
+        ensureSpace(18);
+      }
+
       tocEntries.push({ label: `${sub.letter}. ${sub.title}`, pageLabel: String(arabicCounter), bold: false, indent: 6 });
 
       doc.setFont('times', 'bold');
       doc.setFontSize(12);
       doc.text(`${sub.letter}. ${sub.title}`, mL, curY);
-      curY += 7;
+      curY += 7.2;
 
       if (sub.type === 'paragraphs') {
-        writeJustifiedParagraphs(sub.text, 0);
+        writeJustifiedParagraphs(sub.text, 0, true);
       } else if (sub.type === 'list') {
-        if (sub.intro) writeJustifiedParagraphs(sub.intro, 0);
-        doc.setFont('times', 'normal');
-        doc.setFontSize(12);
+        if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
         sub.items.forEach((it, idx) => {
-          const lines = doc.splitTextToSize(it, contentW - 10);
-          ensureSpace(lines.length * 6.2 + 2);
-          doc.text(`${idx + 1}.`, mL + 3, curY);
-          lines.forEach((ln, li) => {
-            ensureSpace(6.2);
-            doc.text(ln, mL + 10, curY, { align: li === lines.length - 1 ? 'left' : 'justify', maxWidth: contentW - 10 });
-            curY += 6.2;
-          });
-          curY += 1.5;
+          writeJustifiedListItem(`${idx + 1}.`, it, mL + 3, mL + 10);
         });
         curY += 2;
       } else if (sub.type === 'waktu') {
@@ -1413,8 +1524,8 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
           ensureSpace(22);
           if (w.subKegiatan) {
             doc.setFont('times', 'bold');
-            const sLines = doc.splitTextToSize(`${idx + 1}. ${w.subKegiatan}`, contentW - 4);
-            sLines.forEach(ln => { doc.text(ln, mL + 2, curY); curY += 6; });
+            const sLines = wrapParagraphLines(doc, `${idx + 1}. ${w.subKegiatan}`, contentW - 4, contentW - 4);
+            sLines.forEach(ln => { doc.text(ln, mL + 2, curY); curY += LINE_H; });
           }
           doc.setFont('times', 'normal');
           const tglText = (w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai)
@@ -1422,54 +1533,52 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
             : formatTanggalIndo(w.tanggalMulai);
           doc.text('Hari/Tanggal', mL + 7, curY);
           doc.text(`: ${tglText}`, mL + 38, curY);
-          curY += 6;
+          curY += LINE_H;
           doc.text('Lokasi', mL + 7, curY);
-          const locLines = doc.splitTextToSize(`: ${w.tempat}`, contentW - 38);
-          locLines.forEach(ln => { doc.text(ln, mL + 38, curY); curY += 6; });
-          curY += 3;
+          const locLines = wrapParagraphLines(doc, `: ${w.tempat}`, contentW - 38, contentW - 38);
+          locLines.forEach(ln => { doc.text(ln, mL + 38, curY); curY += LINE_H; });
+          curY += 2.5;
         });
       } else if (sub.type === 'diagram' && diagPng) {
-        const availH = maxY - curY;
-        const scaleW = contentW / diagPng.width;
-        let iw = contentW, ih = diagPng.height * scaleW;
-        if (ih > maxY - mT) {
-          const s = (maxY - mT) / diagPng.height;
-          ih = diagPng.height * s;
-          iw = diagPng.width * s;
+        // Skala proporsional agar langsung pas di bawah judul C. Diagram Alur (tidak loncat ke halaman baru)
+        const availH = Math.max(55, maxY - curY - 4);
+        const naturalScale = (contentW * 0.86) / diagPng.width;
+        let iw = diagPng.width * naturalScale;
+        let ih = diagPng.height * naturalScale;
+        if (ih > availH) {
+          const fitScale = availH / diagPng.height;
+          ih = availH;
+          iw = diagPng.width * fitScale;
         }
-        if (ih > availH) newArabicPage();
         doc.addImage(diagPng.dataUrl, 'PNG', mL + (contentW - iw) / 2, curY, iw, ih);
         curY += ih + 6;
       } else if (sub.type === 'blocks') {
-        if (sub.intro) writeJustifiedParagraphs(sub.intro, 0);
+        if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
         sub.blocks.forEach((blk, bi) => {
           ensureSpace(14);
           if (blk.judul) {
             doc.setFont('times', 'bold');
             doc.setFontSize(12);
-            const jLines = doc.splitTextToSize(`${bi + 1}. ${blk.judul}`, contentW - 4);
-            jLines.forEach(ln => { ensureSpace(6.2); doc.text(ln, mL + 2, curY); curY += 6.2; });
-          }
-          doc.setFont('times', 'normal');
-          (blk.subItems || []).forEach((st) => {
-            const pLines = doc.splitTextToSize(st, contentW - 14);
-            ensureSpace(Math.min(pLines.length, 3) * 6.2);
-            doc.text('•', mL + 8, curY);
-            pLines.forEach((ln, li) => {
-              ensureSpace(6.2);
-              doc.text(ln, mL + 13, curY, { align: li === pLines.length - 1 ? 'left' : 'justify', maxWidth: contentW - 14 });
-              curY += 6.2;
+            const jLines = wrapParagraphLines(doc, `${bi + 1}. ${blk.judul}`, contentW - 4, contentW - 4);
+            jLines.forEach((ln, li) => {
+              ensureSpace(LINE_H);
+              const isLast = li === jLines.length - 1;
+              if (isLast) doc.text(ln, mL + 2, curY);
+              else drawJustifiedLine(doc, ln, mL + 2, curY, contentW - 4);
+              curY += LINE_H;
             });
-            curY += 1.5;
+          }
+          (blk.subItems || []).forEach((st) => {
+            writeJustifiedListItem('•', st, mL + 8, mL + 13);
           });
-          curY += 2.5;
+          curY += 2;
         });
       }
-      curY += 3;
+      curY += 2.5;
     }
   }
 
-  // === LAMPIRAN (OTOMATIS DIRAPIKAN 2 FOTO PER HALAMAN A4) ===
+  // === LAMPIRAN ===
   const validLamp = lampList.filter(l => l.dataUrl);
   if (validLamp.length) {
     newArabicPage();
@@ -1481,9 +1590,7 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
 
     const slotH = 102;
     for (let i = 0; i < validLamp.length; i++) {
-      if (i > 0 && curY + slotH + 12 > maxY) {
-        newArabicPage();
-      }
+      if (i > 0 && curY + slotH + 12 > maxY) newArabicPage();
       const item = validLamp[i];
       const dim = await getImageDimensions(item.dataUrl);
       const maxW = contentW - 8, maxImgH = slotH - 12;
@@ -1506,7 +1613,7 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
     }
   }
 
-  // === RENDER DAFTAR ISI OTOMATIS PADA HALAMAN TOC ===
+  // === RENDER DAFTAR ISI OTOMATIS ===
   doc.setPage(tocPageNum);
   doc.setFont('times', 'bold');
   doc.setFontSize(14);
@@ -1532,10 +1639,10 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
       while (doc.getTextWidth(dots + '.') < (dotEnd - dotStart)) dots += '.';
       doc.text(dots, dotStart, ty);
     }
-    ty += ent.bold ? 7.5 : 6.5;
+    ty += ent.bold ? 7.5 : 6.8;
   });
 
-  // === RENDER NOMOR HALAMAN DI FOOTER (TIDAK TERTUTUP GAMBAR) ===
+  // === RENDER NOMOR HALAMAN (COVER = TANPA NOMOR, HALAMAN 2 = i) ===
   const totalPages = doc.internal.getNumberOfPages();
   for (let p = 2; p <= totalPages; p++) {
     if (!pageFooters[p]) continue;
@@ -1549,7 +1656,7 @@ async function generateReportPDF(report, skList, lampList, diagPng) {
   doc.save(`Laporan_${safeTitle}.pdf`);
 }
 
-// -------------------- 2. GENERATOR WORD (.DOCX ASLI A4) --------------------
+// -------------------- 2. GENERATOR WORD (.DOCX ASLI A4 | SPASI 1,5 | JUSTIFY | HALAMAN i) --------------------
 async function generateReportDOCX(report, skList, lampList, diagPng) {
   const {
     Document, Packer, Paragraph, TextRun, ImageRun, AlignmentType,
@@ -1558,8 +1665,8 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
 
   const A4_PROPS = {
     page: {
-      size: { width: 11906, height: 16838 }, // A4 dalam twips (21cm x 29.7cm)
-      margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 } // 2.54cm
+      size: { width: 11906, height: 16838 },
+      margin: { top: 1440, right: 1440, bottom: 1440, left: 1440 }
     }
   };
   const makeFooter = () => ({
@@ -1576,7 +1683,7 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
   const validLamp = lampList.filter(l => l.dataUrl);
   const sections = [];
 
-  // SECTION 1: COVER (tanpa nomor halaman)
+  // SECTION 1: COVER (TANPA FOOTER / TANPA NOMOR HALAMAN)
   const coverChildren = [
     new Paragraph({ spacing: { before: 1000, after: 200 }, alignment: AlignmentType.CENTER, children: [new TextRun({ text: 'LAPORAN KEGIATAN', bold: true, size: 36, font: 'Times New Roman' })] }),
     new Paragraph({ spacing: { after: 900 }, alignment: AlignmentType.CENTER, children: [new TextRun({ text: `“${report.judulLaporan || 'NAMA KEGIATAN'}”`, bold: true, size: 30, font: 'Times New Roman' })] })
@@ -1598,9 +1705,9 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
   });
   sections.push({ properties: A4_PROPS, children: coverChildren });
 
-  // SECTION 2: SURAT KEPUTUSAN + DAFTAR ISI (Nomor Halaman Romawi mulai ii)
+  // SECTION 2: SURAT KEPUTUSAN + DAFTAR ISI (HALAMAN ROMAWI MULAI i)
   const frontChildren = [];
-  let romanEst = 2;
+  let romanEst = 1;
   const tocItems = [];
 
   if (validSk.length) {
@@ -1611,8 +1718,7 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
         frontChildren.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 120 }, children: [new TextRun({ text: 'SURAT KEPUTUSAN', bold: true, size: 24, font: 'Times New Roman' })] }));
       }
       const dim = await getImageDimensions(validSk[i].dataUrl);
-      // Ukuran aman agar 1 gambar = 1 halaman penuh tanpa mendorong halaman baru & tidak menutupi footer
-      const maxW = 580, maxH = i === 0 ? 790 : 830;
+      const maxW = 580, maxH = i === 0 ? 780 : 820;
       const s = Math.min(maxW / dim.w, maxH / dim.h);
       frontChildren.push(new Paragraph({
         alignment: AlignmentType.CENTER,
@@ -1634,7 +1740,7 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
   tocItems.forEach(t => {
     frontChildren.push(new Paragraph({
       indent: { left: t.indent },
-      spacing: { after: 80 },
+      spacing: { after: 80, line: 360 },
       tabStops: [{ type: TabStopType.RIGHT, position: 9026, leader: 'dot' }],
       children: [
         new TextRun({ text: t.label, bold: t.bold, size: 24, font: 'Times New Roman' }),
@@ -1646,54 +1752,58 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
   sections.push({
     properties: {
       type: SectionType.NEXT_PAGE,
-      page: { ...A4_PROPS.page, pageNumbers: { start: 2, formatType: NumberFormat.LOWER_ROMAN } }
+      page: { ...A4_PROPS.page, pageNumbers: { start: 1, formatType: NumberFormat.LOWER_ROMAN } }
     },
     footers: makeFooter(),
     children: frontChildren
   });
 
-  // SECTION 3: ISI LAPORAN (BAB I - IV + LAMPIRAN, Nomor Halaman Arab mulai 1)
+  // SECTION 3: ISI LAPORAN (SPASI 1,5 = 360 TWIPS, SEMUA JUSTIFY, PARAGRAF INDENT 1 CM)
   const bodyChildren = [];
   const pText = (txt, opts = {}) => new Paragraph({
     alignment: opts.align || AlignmentType.JUSTIFIED,
     indent: opts.indent,
-    spacing: { after: opts.after !== undefined ? opts.after : 120, line: 300 },
+    keepNext: !!opts.keepNext,
+    spacing: { after: opts.after !== undefined ? opts.after : 100, line: 360 },
     children: [new TextRun({ text: txt, bold: !!opts.bold, italics: !!opts.italic, size: opts.size || 24, font: 'Times New Roman' })]
   });
 
   for (let ci = 0; ci < chapters.length; ci++) {
     const ch = chapters[ci];
     if (ci > 0) bodyChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    bodyChildren.push(pText(ch.babLabel, { align: AlignmentType.CENTER, bold: true, size: 26, after: 40 }));
-    bodyChildren.push(pText(ch.title, { align: AlignmentType.CENTER, bold: true, size: 26, after: 240 }));
+    bodyChildren.push(pText(ch.babLabel, { align: AlignmentType.CENTER, bold: true, size: 26, after: 20, keepNext: true }));
+    bodyChildren.push(pText(ch.title, { align: AlignmentType.CENTER, bold: true, size: 26, after: 200, keepNext: true }));
 
     for (const sub of ch.subs) {
-      bodyChildren.push(pText(`${sub.letter}. ${sub.title}`, { align: AlignmentType.LEFT, bold: true, size: 24, after: 120 }));
+      // keepNext = true agar judul sub-bab (termasuk C. Diagram Alur) tidak terpisah dari isinya
+      bodyChildren.push(pText(`${sub.letter}. ${sub.title}`, { align: AlignmentType.LEFT, bold: true, size: 24, after: 100, keepNext: true }));
       if (sub.type === 'paragraphs') {
-        String(sub.text || '').split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para)));
+        String(sub.text || '').split(/\n+/).map(x => x.trim()).filter(Boolean)
+          .forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
       } else if (sub.type === 'list') {
-        if (sub.intro) bodyChildren.push(pText(sub.intro));
-        sub.items.forEach((it, idx) => bodyChildren.push(pText(`${idx + 1}. ${it}`, { indent: { left: 360, hanging: 240 } })));
+        if (sub.intro) bodyChildren.push(pText(sub.intro, { indent: { firstLine: 567 } }));
+        sub.items.forEach((it, idx) => bodyChildren.push(pText(`${idx + 1}. ${it}`, { indent: { left: 420, hanging: 240 } })));
       } else if (sub.type === 'waktu') {
         sub.items.forEach((w, idx) => {
-          if (w.subKegiatan) bodyChildren.push(pText(`${idx + 1}. ${w.subKegiatan}`, { bold: true, align: AlignmentType.LEFT, after: 60 }));
+          if (w.subKegiatan) bodyChildren.push(pText(`${idx + 1}. ${w.subKegiatan}`, { bold: true, align: AlignmentType.JUSTIFIED, after: 40, keepNext: true }));
           const tglText = (w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai)
             ? `${formatTanggalIndo(w.tanggalMulai)} s.d. ${formatTanggalIndo(w.tanggalSelesai)}`
             : formatTanggalIndo(w.tanggalMulai);
-          bodyChildren.push(pText(`Hari/Tanggal\t: ${tglText}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 40 }));
-          bodyChildren.push(pText(`Lokasi\t\t: ${w.tempat}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 140 }));
+          bodyChildren.push(pText(`Hari/Tanggal\t: ${tglText}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 20 }));
+          bodyChildren.push(pText(`Lokasi\t\t: ${w.tempat}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 120 }));
         });
       } else if (sub.type === 'diagram' && diagPng) {
-        const s = Math.min(580 / diagPng.width, 720 / diagPng.height);
+        // Proporsional & ringkas agar tetap berada di halaman yang sama di bawah C. Diagram Alur
+        const s = Math.min(500 / diagPng.width, 390 / diagPng.height);
         bodyChildren.push(new Paragraph({
           alignment: AlignmentType.CENTER,
-          spacing: { before: 120, after: 200 },
+          spacing: { before: 80, after: 160 },
           children: [new ImageRun({ data: dataUrlToUint8Array(diagPng.dataUrl), transformation: { width: Math.round(diagPng.width * s), height: Math.round(diagPng.height * s) } })]
         }));
       } else if (sub.type === 'blocks') {
-        if (sub.intro) bodyChildren.push(pText(sub.intro));
+        if (sub.intro) bodyChildren.push(pText(sub.intro, { indent: { firstLine: 567 } }));
         sub.blocks.forEach((blk, bi) => {
-          if (blk.judul) bodyChildren.push(pText(`${bi + 1}. ${blk.judul}`, { bold: true, align: AlignmentType.LEFT, after: 60 }));
+          if (blk.judul) bodyChildren.push(pText(`${bi + 1}. ${blk.judul}`, { bold: true, align: AlignmentType.JUSTIFIED, after: 40, keepNext: true }));
           (blk.subItems || []).forEach(st => bodyChildren.push(pText(`• ${st}`, { indent: { left: 540, hanging: 240 } })));
         });
       }
@@ -1702,17 +1812,17 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
 
   if (validLamp.length) {
     bodyChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    bodyChildren.push(pText('LAMPIRAN', { align: AlignmentType.CENTER, bold: true, size: 26, after: 240 }));
+    bodyChildren.push(pText('LAMPIRAN', { align: AlignmentType.CENTER, bold: true, size: 26, after: 220, keepNext: true }));
     for (let i = 0; i < validLamp.length; i++) {
       const dim = await getImageDimensions(validLamp[i].dataUrl);
       const s = Math.min(520 / dim.w, 340 / dim.h);
       bodyChildren.push(new Paragraph({
         alignment: AlignmentType.CENTER,
-        spacing: { before: 120, after: 80 },
+        spacing: { before: 100, after: 80 },
         children: [new ImageRun({ data: dataUrlToUint8Array(validLamp[i].dataUrl), transformation: { width: Math.round(dim.w * s), height: Math.round(dim.h * s) } })]
       }));
       if (validLamp[i].caption) {
-        bodyChildren.push(pText(`Gambar ${i + 1}. ${validLamp[i].caption}`, { align: AlignmentType.CENTER, italic: true, size: 21, after: 200 }));
+        bodyChildren.push(pText(`Gambar ${i + 1}. ${validLamp[i].caption}`, { align: AlignmentType.CENTER, italic: true, size: 21, after: 180 }));
       }
     }
   }
@@ -1765,7 +1875,7 @@ async function generateReportExcel(report) {
   downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Laporan_${safeTitle}.xlsx`);
 }
 
-// ==================== EKSPOR DAFTAR HADIR (MULTI-HARI: PDF PISAH HALAMAN / EXCEL BEDA SHEET) ====================
+// ==================== EKSPOR DAFTAR HADIR (MULTI-HARI | HEADER & FOOTER RAPI) ====================
 function extractUniqueActivityDays(waktuTempat) {
   const dateSet = new Set();
   (waktuTempat || []).forEach(w => {
@@ -1815,20 +1925,21 @@ window.exportAttendanceById = async function (id, format) {
 function generateAttendancePDF(report, days, peserta) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const mL = 15, tableW = 180;
   const judul = `DAFTAR HADIR KEGIATAN ${(report.judulLaporan || '').toUpperCase()}`;
 
   days.forEach((dayStr, dIdx) => {
-    // Setiap hari SELALU pindah ke halaman baru (tidak disambung di halaman hari sebelumnya)
     if (dIdx > 0) doc.addPage();
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(12);
-    const titleLines = doc.splitTextToSize(judul, 180);
-    doc.text(titleLines, 105, 18, { align: 'center' });
+    const startPageForDay = doc.internal.getNumberOfPages();
+    const tglLabel = `Hari/Tanggal : ${formatTanggalIndo(dayStr, true)}`;
 
-    const yAfterTitle = 18 + titleLines.length * 6;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    const yAfterTitle = drawJustifiedBlock(doc, judul, mL, 16, tableW, 5.4);
+
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10.5);
-    doc.text(`Hari/Tanggal : ${formatTanggalIndo(dayStr, true)}`, 15, yAfterTitle + 4);
+    doc.setFontSize(10);
+    doc.text(tglLabel, mL, yAfterTitle + 2.5);
 
     const rows = peserta.map((p, idx) => {
       const no = idx + 1;
@@ -1837,7 +1948,8 @@ function generateAttendancePDF(report, days, peserta) {
     });
 
     doc.autoTable({
-      startY: yAfterTitle + 9,
+      startY: yAfterTitle + 7,
+      showHead: 'everyPage',
       head: [[
         { content: 'NO.', styles: { halign: 'center' } },
         { content: 'NAMA', styles: { halign: 'center' } },
@@ -1845,17 +1957,34 @@ function generateAttendancePDF(report, days, peserta) {
       ]],
       body: rows,
       theme: 'grid',
-      styles: { font: 'helvetica', fontSize: 10, cellPadding: 3.5, minCellHeight: 11, textColor: 20, lineColor: 80, lineWidth: 0.25 },
-      headStyles: { fillColor: [241, 245, 249], textColor: 15, fontStyle: 'bold' },
+      styles: { font: 'helvetica', fontSize: 9.8, cellPadding: 3.2, minCellHeight: 10.5, textColor: 20, lineColor: 60, lineWidth: 0.25 },
+      headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold' },
       columnStyles: {
         0: { cellWidth: 14, halign: 'center' },
         1: { cellWidth: 96 },
         2: { cellWidth: 35, halign: 'left' },
         3: { cellWidth: 35, halign: 'left' }
       },
-      margin: { left: 15, right: 15, bottom: 15 }
+      margin: { top: 18, left: mL, right: mL, bottom: 16 },
+      didDrawPage: (data) => {
+        // Header ringkas di halaman lanjutan untuk hari yang sama
+        if (data.pageNumber > startPageForDay) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(8.5);
+          doc.text(`Lanjutan Daftar Hadir — ${formatTanggalIndo(dayStr, true)}`, mL, 12);
+        }
+      }
     });
   });
+
+  // Footer seragam di seluruh halaman Daftar Hadir
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(`Halaman ${p} dari ${totalPages}`, 210 - mL, 289, { align: 'right' });
+  }
 
   const safeTitle = (report.judulLaporan || 'Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 50);
   doc.save(`Daftar_Hadir_${safeTitle}.pdf`);
@@ -1867,18 +1996,25 @@ async function generateAttendanceExcel(report, days, peserta) {
 
   days.forEach((dayStr, dIdx) => {
     const sheetName = `Hari ${dIdx + 1} (${dayStr.slice(5)})`.slice(0, 31);
-    const ws = wb.addWorksheet(sheetName, { pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 } });
+    const ws = wb.addWorksheet(sheetName, {
+      pageSetup: {
+        paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+        printTitlesRow: '1:5',
+        margins: { left: 0.5, right: 0.5, top: 0.5, bottom: 0.55, header: 0.25, footer: 0.25 }
+      },
+      headerFooter: { oddFooter: '&RHalaman &P dari &N' }
+    });
     ws.columns = [{ width: 6 }, { width: 42 }, { width: 18 }, { width: 18 }];
 
     ws.mergeCells('A1:D1');
     ws.getCell('A1').value = `DAFTAR HADIR KEGIATAN ${(report.judulLaporan || '').toUpperCase()}`;
-    ws.getCell('A1').font = { name: 'Calibri', size: 12, bold: true };
-    ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    ws.getCell('A1').font = { name: 'Calibri', size: 11, bold: true };
+    ws.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
     ws.getRow(1).height = 28;
 
     ws.mergeCells('A3:D3');
     ws.getCell('A3').value = `Hari/Tanggal : ${formatTanggalIndo(dayStr, true)}`;
-    ws.getCell('A3').font = { name: 'Calibri', size: 11 };
+    ws.getCell('A3').font = { name: 'Calibri', size: 10.5 };
 
     ws.mergeCells('C5:D5');
     ws.getCell('A5').value = 'NO.';
@@ -1889,7 +2025,7 @@ async function generateAttendanceExcel(report, days, peserta) {
       const c = ws.getCell(ref);
       c.font = { bold: true };
       c.alignment = { horizontal: 'center', vertical: 'middle' };
-      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
       c.border = thin;
     });
 
@@ -1897,7 +2033,7 @@ async function generateAttendanceExcel(report, days, peserta) {
       const no = idx + 1;
       const rIdx = 6 + idx;
       const row = ws.getRow(rIdx);
-      row.height = 25;
+      row.height = 24;
       row.getCell(1).value = no;
       row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
       row.getCell(2).value = p.nama;
@@ -1921,7 +2057,7 @@ function computePayrollRows(reportsList, isGroupMode) {
     const rep = reportsList[0];
     return (rep.peserta || []).map(p => {
       const satuan = Number(p.satuan || rep.nominalDefault || 0);
-      const jumlahKegiatan = 1; // Daftar bayar per kegiatan selalu 1 (meski multi-hari)
+      const jumlahKegiatan = 1;
       const kotor = satuan * jumlahKegiatan;
       const rate = getTaxRate(p.pangkat, p.golongan);
       const pajak = Math.round(kotor * rate);
@@ -1940,12 +2076,12 @@ function computePayrollRows(reportsList, isGroupMode) {
     });
   }
 
-  // Mode Per Kelompok: hitung berapa kali nama peserta muncul per laporan (bukan per hari)
+  // Per Kelompok: hitung berapa kali nama peserta muncul per laporan (kegiatan), bukan per hari kerja
   const map = new Map();
   reportsList.forEach(rep => {
     const seenInThisReport = new Set();
     (rep.peserta || []).forEach(p => {
-      const key = String(p.nama || '').trim().toLowerCase();
+      const key = normKey(p.nama);
       if (!key || seenInThisReport.has(key)) return;
       seenInThisReport.add(key);
 
@@ -2024,7 +2160,6 @@ async function exportPayrollGroup(format) {
       showToast('Belum ada peserta pada laporan-laporan dalam kelompok ini.', 'warn');
       return;
     }
-    // Ambil informasi PPK/Bendahara/Tanggal SK dari laporan pertama yang terisi
     const refRep = reports.find(r => r.namaPpk || r.namaBendahara || r.tanggalSk) || reports[0];
     const meta = {
       judulTim: judulSk || nomorSk || 'KELOMPOK KEGIATAN',
@@ -2046,19 +2181,13 @@ async function exportPayrollGroup(format) {
   }
 }
 
+// GENERATOR PDF DAFTAR BAYAR: JUDUL SEJAJAR & JUSTIFY, HEADER PUTIH, KOLOM PAS, TTD ANTI-TERPISAH
 function generatePayrollPDF(meta, rows) {
   const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  doc.text(`DAFTAR PEMBAYARAN HONORARIUM TIM ${meta.judulTim.toUpperCase()}`, 148.5, 16, { align: 'center' });
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
-  doc.text(`Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`, 148.5, 22, { align: 'center' });
+  const pageW = 297, pageH = 210, mL = 13, mR = 13, tableW = pageW - mL - mR; // 271mm presisi
 
   let sumKotor = 0, sumPajak = 0, sumBersih = 0;
-  const body = rows.map((r, idx) => {
+  const dataBody = rows.map((r, idx) => {
     sumKotor += r.kotor;
     sumPajak += r.pajak;
     sumBersih += r.bersih;
@@ -2079,58 +2208,151 @@ function generatePayrollPDF(meta, rows) {
     ];
   });
 
-  body.push([
+  const totalRow = [
     { content: 'TOTAL', colSpan: 6, styles: { halign: 'center', fontStyle: 'bold' } },
     { content: formatRupiah(sumKotor), styles: { halign: 'right', fontStyle: 'bold' } },
     { content: formatRupiah(sumPajak), styles: { halign: 'right', fontStyle: 'bold' } },
     { content: formatRupiah(sumBersih), styles: { halign: 'right', fontStyle: 'bold' } },
     { content: '', colSpan: 2 }
-  ]);
+  ];
 
-  doc.autoTable({
-    startY: 28,
-    head: [[
-      'No', 'Nama', 'Jabatan', 'Pangkat/\nGolongan', 'Satuan', 'Jumlah\nKegiatan',
-      'Jumlah\nKotor', 'Pajak', 'Jumlah\nBersih',
-      { content: 'Tanda Tangan', colSpan: 2 }
-    ]],
-    body,
-    theme: 'grid',
-    styles: { font: 'helvetica', fontSize: 8.8, cellPadding: 2.5, textColor: 20, lineColor: 80, lineWidth: 0.22, valign: 'middle' },
-    headStyles: { fillColor: [241, 245, 249], textColor: 15, fontStyle: 'bold', halign: 'center' },
-    columnStyles: {
-      0: { cellWidth: 10, halign: 'center' },
-      1: { cellWidth: 46 },
-      2: { cellWidth: 32 },
-      3: { cellWidth: 28, halign: 'center' },
-      4: { cellWidth: 22, halign: 'right' },
-      5: { cellWidth: 16, halign: 'center' },
-      6: { cellWidth: 24, halign: 'right' },
-      7: { cellWidth: 22, halign: 'right' },
-      8: { cellWidth: 25, halign: 'right' },
-      9: { cellWidth: 23, halign: 'left' },
-      10: { cellWidth: 23, halign: 'left' }
-    },
-    margin: { left: 13, right: 13 }
-  });
+  const fullBody = [...dataBody, totalRow];
 
-  let sigY = doc.lastAutoTable.finalY + 12;
-  if (sigY + 34 > 198) { doc.addPage(); sigY = 24; }
+  const headDef = [[
+    'No', 'Nama', 'Jabatan', 'Pangkat/\nGolongan', 'Satuan', 'Jumlah\nKegiatan',
+    'Jumlah\nKotor', 'Pajak', 'Jumlah\nBersih',
+    { content: 'Tanda Tangan', colSpan: 2 }
+  ]];
+
+  // Jumlah total lebar kolom = 9+46+30+27+21+21+24+21+24+24+24 = 271mm persis!
+  const colStyles = {
+    0: { cellWidth: 9, halign: 'center' },
+    1: { cellWidth: 46 },
+    2: { cellWidth: 30 },
+    3: { cellWidth: 27, halign: 'center' },
+    4: { cellWidth: 21, halign: 'right' },
+    5: { cellWidth: 21, halign: 'center' },
+    6: { cellWidth: 24, halign: 'right' },
+    7: { cellWidth: 21, halign: 'right' },
+    8: { cellWidth: 24, halign: 'right' },
+    9: { cellWidth: 24, halign: 'left' },
+    10: { cellWidth: 24, halign: 'left' }
+  };
+
+  const titleText = `DAFTAR PEMBAYARAN HONORARIUM TIM ${meta.judulTim.toUpperCase()}`;
+  const skText = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
+
+  const renderAttempt = (splitAtRowIdx, compact) => {
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+    // Judul & Keterangan SK sejajar kolom No (x = mL), wrap dalam tableW, true justify
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(compact ? 9.5 : 10);
+    const yAfterTitle = drawJustifiedBlock(doc, titleText, mL, compact ? 12 : 14, tableW, compact ? 4.4 : 4.8);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(compact ? 8.8 : 9.2);
+    const yAfterSk = drawJustifiedBlock(doc, skText, mL, yAfterTitle + 0.8, tableW, compact ? 4.0 : 4.4);
+
+    const tblOpts = {
+      showHead: 'everyPage',
+      head: headDef,
+      theme: 'grid',
+      styles: {
+        font: 'helvetica',
+        fontSize: compact ? 8.0 : 8.4,
+        cellPadding: compact ? 1.6 : 2.1,
+        textColor: 20,
+        lineColor: 60,
+        lineWidth: 0.22,
+        valign: 'middle'
+      },
+      // HEADER TABEL PUTIH BERSIH (BUKAN BIRU)
+      headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold', halign: 'center' },
+      columnStyles: colStyles,
+      margin: { top: 15, left: mL, right: mR, bottom: 13 },
+      didDrawPage: (data) => {
+        if (data.pageNumber > 1) {
+          doc.setFont('helvetica', 'italic');
+          doc.setFontSize(8);
+          doc.text(`Lanjutan Daftar Pembayaran Honorarium — SK No. ${meta.nomorSk}`, mL, 10.5);
+        }
+      }
+    };
+
+    if (splitAtRowIdx === null) {
+      doc.autoTable({ ...tblOpts, startY: yAfterSk + 2, body: fullBody });
+    } else {
+      doc.autoTable({ ...tblOpts, startY: yAfterSk + 2, body: fullBody.slice(0, splitAtRowIdx) });
+      doc.addPage();
+      doc.autoTable({ ...tblOpts, startY: 15, body: fullBody.slice(splitAtRowIdx) });
+    }
+
+    return {
+      doc,
+      finalY: doc.lastAutoTable.finalY,
+      pages: doc.internal.getNumberOfPages(),
+      compact
+    };
+  };
+
+  const safeBottom = pageH - 11; // 199mm (sisakan ruang footer)
+  let res = renderAttempt(null, false);
+  let sigBlockH = 34;
+
+  // 2-Pass Anti-Orphan: pastikan PPK & Bendahara TIDAK pernah terpisah di halaman kosong sendiri
+  if (res.finalY + sigBlockH > safeBottom) {
+    if (res.pages === 1) {
+      // Coba mode compact agar 1 halaman muat penuh beserta TTD
+      const compactRes = renderAttempt(null, true);
+      if (compactRes.finalY + 30 <= safeBottom) {
+        res = compactRes;
+        sigBlockH = 30;
+      } else {
+        // Bawa 2 peserta terakhir + TOTAL bersama TTD ke halaman berikutnya
+        const splitIdx = Math.max(1, dataBody.length - 2);
+        res = renderAttempt(splitIdx, true);
+        sigBlockH = 30;
+      }
+    } else {
+      // Multi-halaman: tarik 2 peserta terakhir + TOTAL ke halaman terakhir bersama TTD
+      const splitIdx = Math.max(1, dataBody.length - 2);
+      res = renderAttempt(splitIdx, false);
+      if (res.finalY + sigBlockH > safeBottom) {
+        res = renderAttempt(splitIdx, true);
+        sigBlockH = 30;
+      }
+    }
+  }
+
+  const doc = res.doc;
+  const sigY = res.finalY + (res.compact ? 5.5 : 8);
+  const ttdGap = res.compact ? 17 : 20;
+
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.text('Setuju Dibayar:', 35, sigY);
-  doc.text('Pejabat Pembuat Komitmen', 35, sigY + 5);
+  doc.setFontSize(res.compact ? 8.6 : 9);
+  doc.text('Setuju Dibayar:', 34, sigY);
+  doc.text('Pejabat Pembuat Komitmen', 34, sigY + 4.3);
   doc.setFont('helvetica', 'bold');
-  doc.text(meta.namaPpk, 35, sigY + 26);
+  doc.text(meta.namaPpk, 34, sigY + ttdGap);
   doc.setFont('helvetica', 'normal');
-  doc.text(`NIP. ${meta.nipPpk}`, 35, sigY + 31);
+  doc.text(`NIP. ${meta.nipPpk}`, 34, sigY + ttdGap + 4.3);
 
-  doc.text('Lunas Dibayar', 185, sigY);
-  doc.text('Bendahara,', 185, sigY + 5);
+  doc.text('Lunas Dibayar', 192, sigY);
+  doc.text('Bendahara,', 192, sigY + 4.3);
   doc.setFont('helvetica', 'bold');
-  doc.text(meta.namaBendahara, 185, sigY + 26);
+  doc.text(meta.namaBendahara, 192, sigY + ttdGap);
   doc.setFont('helvetica', 'normal');
-  doc.text(`NIP. ${meta.nipBendahara}`, 185, sigY + 31);
+  doc.text(`NIP. ${meta.nipBendahara}`, 192, sigY + ttdGap + 4.3);
+
+  // Footer seragam seluruh halaman
+  const totalPages = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= totalPages; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(`Halaman ${p} dari ${totalPages}`, pageW - mR, pageH - 5.5, { align: 'right' });
+  }
 
   doc.save(`${meta.filePrefix}.pdf`);
 }
@@ -2138,36 +2360,50 @@ function generatePayrollPDF(meta, rows) {
 async function generatePayrollExcel(meta, rows) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('DB', {
-    pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: rows.length <= 13 ? 1 : 0, // <=13 peserta otomatis muat 1 lembar beserta TTD
+      printTitlesRow: '1:4',
+      margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.5, header: 0.2, footer: 0.2 }
+    },
+    headerFooter: {
+      oddHeader: `&L&I&8Daftar Pembayaran Honorarium — SK No. ${meta.nomorSk}`,
+      oddFooter: '&R&8Halaman &P dari &N'
+    }
   });
   const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
 
   ws.columns = [
     { width: 5 }, { width: 30 }, { width: 20 }, { width: 18 }, { width: 14 },
-    { width: 12 }, { width: 16 }, { width: 14 }, { width: 16 }, { width: 13 }, { width: 13 }
+    { width: 15 }, { width: 16 }, { width: 14 }, { width: 16 }, { width: 13 }, { width: 13 }
   ];
 
+  // Judul & SK sejajar kolom No (A1:K1), wrap rapi, rata kiri/justify
   ws.mergeCells('A1:K1');
   ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM TIM ${meta.judulTim.toUpperCase()}`;
-  ws.getCell('A1').font = { bold: true, size: 12 };
-  ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getCell('A1').font = { bold: true, size: 10.5 };
+  ws.getCell('A1').alignment = { horizontal: 'justify', vertical: 'middle', wrapText: true };
+  ws.getRow(1).height = 28;
 
   ws.mergeCells('A2:K2');
   ws.getCell('A2').value = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
-  ws.getCell('A2').font = { size: 10.5 };
-  ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getCell('A2').font = { size: 9.5 };
+  ws.getCell('A2').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  ws.getRow(2).height = 18;
 
   ws.mergeCells('J4:K4');
   const headers = ['No', 'Nama', 'Jabatan', 'Pangkat/Golongan', 'Satuan', 'Jumlah Kegiatan', 'Jumlah Kotor', 'Pajak', 'Jumlah Bersih', 'Tanda Tangan'];
-  headers.forEach((h, i) => {
-    ws.getCell(4, i + 1).value = h;
-  });
+  headers.forEach((h, i) => { ws.getCell(4, i + 1).value = h; });
   ws.getRow(4).height = 28;
   for (let c = 1; c <= 11; c++) {
     const cell = ws.getCell(4, c);
-    cell.font = { bold: true, size: 10 };
+    cell.font = { bold: true, size: 9.5 };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    // HEADER PUTIH BERSIH
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
     cell.border = thin;
   }
 
@@ -2176,7 +2412,7 @@ async function generatePayrollExcel(meta, rows) {
     const rn = startRow + idx;
     const no = idx + 1;
     const row = ws.getRow(rn);
-    row.height = 30;
+    row.height = 27;
     row.getCell(1).value = no;
     row.getCell(2).value = r.nama;
     row.getCell(3).value = r.jabatan;
@@ -2220,19 +2456,23 @@ async function generatePayrollExcel(meta, rows) {
     if (c >= 7 && c <= 9) cell.numFmt = '#,##0';
   }
 
-  // Tanda tangan PPK & Bendahara
+  // Jika peserta sangat banyak (>13), sisipkan page break sebelum 2 baris terakhir agar TTD tidak terpisah di halaman kosong sendiri
+  if (rows.length > 13) {
+    ws.getRow(endRow - 2).addPageBreak();
+  }
+
   const sig = totRow + 2;
   ws.getCell(`B${sig}`).value = 'Setuju Dibayar:';
   ws.getCell(`B${sig + 1}`).value = 'Pejabat Pembuat Komitmen';
-  ws.getCell(`B${sig + 6}`).value = meta.namaPpk;
-  ws.getCell(`B${sig + 6}`).font = { bold: true };
-  ws.getCell(`B${sig + 7}`).value = `NIP. ${meta.nipPpk}`;
+  ws.getCell(`B${sig + 5}`).value = meta.namaPpk;
+  ws.getCell(`B${sig + 5}`).font = { bold: true };
+  ws.getCell(`B${sig + 6}`).value = `NIP. ${meta.nipPpk}`;
 
   ws.getCell(`G${sig}`).value = 'Lunas Dibayar';
   ws.getCell(`G${sig + 1}`).value = 'Bendahara,';
-  ws.getCell(`G${sig + 6}`).value = meta.namaBendahara;
-  ws.getCell(`G${sig + 6}`).font = { bold: true };
-  ws.getCell(`G${sig + 7}`).value = `NIP. ${meta.nipBendahara}`;
+  ws.getCell(`G${sig + 5}`).value = meta.namaBendahara;
+  ws.getCell(`G${sig + 5}`).font = { bold: true };
+  ws.getCell(`G${sig + 6}`).value = `NIP. ${meta.nipBendahara}`;
 
   const buf = await wb.xlsx.writeBuffer();
   downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${meta.filePrefix}.xlsx`);
@@ -2288,7 +2528,6 @@ window.adminToggleUser = async function (username) {
 
 // ==================== INITIALIZATION & EVENT BINDINGS ====================
 document.addEventListener('DOMContentLoaded', () => {
-  // Login Submit
   document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const alertBox = document.getElementById('login-alert');
@@ -2317,7 +2556,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Navigasi Sidebar
   document.querySelectorAll('.nav-item').forEach(btn => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
   });
@@ -2326,11 +2564,44 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('btn-logout').addEventListener('click', () => forceLogout('Anda telah keluar dari aplikasi.'));
 
-  // Form Laporan Actions
   document.getElementById('btn-reset-form').addEventListener('click', () => {
     resetReportForm();
     showToast('Form dibersihkan untuk laporan baru.');
   });
+
+  // Tombol 1-Klik Salin SK + PPK + Bendahara + Peserta dari Kelompok SK yang Sudah Ada
+  const btnCopyGroup = document.getElementById('btn-copy-group-data');
+  if (btnCopyGroup) {
+    btnCopyGroup.addEventListener('click', async () => {
+      const sampleId = document.getElementById('select-copy-group').value;
+      if (!sampleId) return showToast('Pilih kelompok SK terlebih dahulu.', 'warn');
+      setLoading(true, 'Menyalin data SK, PPK, Bendahara & Peserta...');
+      try {
+        const ref = await fetchFullReport(sampleId);
+        document.getElementById('rep-nomor-sk').value = ref.nomorSk || '';
+        document.getElementById('rep-tanggal-sk').value = ref.tanggalSk || '';
+        document.getElementById('rep-judul-sk').value = ref.judulSk || '';
+        document.getElementById('rep-nominal-default').value = ref.nominalDefault || '';
+        document.getElementById('rep-nama-ppk').value = ref.namaPpk || '';
+        document.getElementById('rep-nip-ppk').value = ref.nipPpk || '';
+        document.getElementById('rep-nama-bendahara').value = ref.namaBendahara || '';
+        document.getElementById('rep-nip-bendahara').value = ref.nipBendahara || '';
+        if ((ref.peserta || []).length) {
+          document.getElementById('peserta-tbody').innerHTML = '';
+          ref.peserta.forEach(p => addPesertaRow(p));
+        }
+        // Ikut salin file SK jika laporan baru belum punya file SK
+        if (!STATE.skMedia.length && (ref.skFiles || []).length) {
+          STATE.skMedia = ref.skFiles.map(f => ({ fileId: f.fileId, name: f.name, dataUrl: '' }));
+          await ensureMediaDataUrls(STATE.skMedia);
+          renderMediaList('sk');
+        }
+        showToast('Data SK, PPK, Bendahara, Peserta & file SK berhasil disalin!', 'success');
+      } catch (err) {} finally {
+        setLoading(false);
+      }
+    });
+  }
 
   const saveHandler = async () => {
     const report = collectReportFromForm();
@@ -2357,13 +2628,11 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Nominal satuan diterapkan ke semua peserta.', 'success');
   });
 
-  // Daftar Laporan & Kelompok
   document.getElementById('search-reports').addEventListener('input', renderReportsTable);
   document.getElementById('btn-refresh-reports').addEventListener('click', () => loadReportsList(false));
   document.getElementById('btn-group-pay-excel').addEventListener('click', () => exportPayrollGroup('excel'));
   document.getElementById('btn-group-pay-pdf').addEventListener('click', () => exportPayrollGroup('pdf'));
 
-  // Admin: Tambah User & Upload Logo UNIMA
   document.getElementById('form-add-user').addEventListener('submit', async (e) => {
     e.preventDefault();
     setLoading(true, 'Menambahkan akun...');
@@ -2400,7 +2669,6 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (e) {} finally { setLoading(false); }
   });
 
-  // Ganti Password
   document.getElementById('form-change-password').addEventListener('submit', async (e) => {
     e.preventDefault();
     const oldPassword = document.getElementById('cp-old').value;
