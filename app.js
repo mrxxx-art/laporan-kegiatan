@@ -27,6 +27,8 @@ const STATE = {
   reportsCache: [],
   activeGroup: null,
   selectedReportGroupKey: null,
+  selectedReportIds: new Set(),
+  moveTargetGroupId: '',
   grpSkMedia: [],
   skMedia: [],
   lampiranMedia: [],
@@ -340,8 +342,9 @@ function forceLogout(reasonMsg) {
   STATE.token = null;
   STATE.user = null;
   STATE.activeGroup = null;
-  STATE.selectedReportGroupKey = null;
-  STATE.reportsCache = [];
+STATE.selectedReportGroupKey = null;
+STATE.selectedReportIds.clear();
+STATE.reportsCache = [];
   STATE.groupsCache = [];
   localStorage.removeItem(STORAGE_KEY_SESSION);
   localStorage.removeItem(STORAGE_KEY_IDLE);
@@ -487,6 +490,7 @@ function switchView(viewName) {
 
   if (viewName === 'daftar-laporan') {
     STATE.selectedReportGroupKey = null;
+    STATE.selectedReportIds.clear();
     renderDaftarLaporanView();
     loadGroupsList(true);
     loadReportsList(true);
@@ -2204,6 +2208,7 @@ function renderDaftarLaporanGroups() {
 
 window.openReportGroupDetail = function (groupKey) {
   STATE.selectedReportGroupKey = groupKey;
+  STATE.selectedReportIds.clear();
   const searchInp = document.getElementById('search-reports');
   if (searchInp) searchInp.value = '';
   renderDaftarLaporanView();
@@ -2242,7 +2247,8 @@ function renderReportsTable(sourceList = null) {
     (`${r.judulLaporan} ${r.lokasi || ''} ${r.createdBy}`).toLowerCase().includes(q)
   );
   if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="center muted">Belum ada kegiatan di dalam kelompok ini.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" class="center muted">Belum ada kegiatan di dalam kelompok ini.</td></tr>';
+    updateBulkActionBar();
     return;
   }
   tbody.innerHTML = '';
@@ -2255,8 +2261,15 @@ function renderReportsTable(sourceList = null) {
         : formatTanggalIndo(r.tanggalMulai, false))
       : 'Tanggal belum diisi';
 
+    const canEdit = r.canEdit !== false;
+    const isChecked = canEdit && STATE.selectedReportIds.has(r.id);
+
     const tr = document.createElement('tr');
+    if (isChecked) tr.classList.add('row-selected');
     tr.innerHTML = `
+      <td class="center">
+        <input type="checkbox" class="bulk-checkbox report-check" data-id="${escapeHtml(r.id)}" ${isChecked ? 'checked' : ''} ${canEdit ? '' : 'disabled title="Hanya dapat dilihat"'}>
+      </td>
       <td class="center">${idx + 1}</td>
       <td>
         <b>${escapeHtml(r.judulLaporan)}</b>${shareBadge}<br>
@@ -2280,13 +2293,144 @@ function renderReportsTable(sourceList = null) {
       </td>
       <td>
         <div class="action-stack">
-          ${r.canEdit !== false ? `<button type="button" class="btn btn-xs btn-outline" onclick="editReportById('${r.id}')">Edit</button>` : ''}
-          ${r.canEdit !== false ? `<button type="button" class="btn btn-xs btn-del" onclick="deleteReportById('${r.id}')">Hapus</button>` : '<small class="muted">Lihat Saja</small>'}
+          ${canEdit ? `<button type="button" class="btn btn-xs btn-outline" onclick="editReportById('${r.id}')">Edit</button>` : ''}
+          ${canEdit ? `<button type="button" class="btn btn-xs btn-del" onclick="deleteReportById('${r.id}')">Hapus</button>` : '<small class="muted">Lihat Saja</small>'}
         </div>
       </td>
     `;
+
+    const cb = tr.querySelector('.report-check');
+    if (cb && canEdit) {
+      cb.addEventListener('change', () => {
+        if (cb.checked) {
+          STATE.selectedReportIds.add(r.id);
+          tr.classList.add('row-selected');
+        } else {
+          STATE.selectedReportIds.delete(r.id);
+          tr.classList.remove('row-selected');
+        }
+        updateBulkActionBar();
+      });
+    }
     tbody.appendChild(tr);
   });
+  updateBulkActionBar();
+}
+
+function updateBulkActionBar() {
+  const bar = document.getElementById('bulk-actions-bar');
+  const countEl = document.getElementById('bulk-selected-count');
+  const checkAll = document.getElementById('check-all-reports');
+  const count = STATE.selectedReportIds.size;
+
+  if (bar && countEl) {
+    bar.classList.toggle('hidden', count === 0);
+    countEl.textContent = `${count} kegiatan dipilih`;
+  }
+  if (checkAll) {
+    const visibleChecks = Array.from(document.querySelectorAll('#reports-tbody .report-check:not(:disabled)'));
+    const checkedVisible = visibleChecks.filter(c => c.checked).length;
+    checkAll.checked = visibleChecks.length > 0 && checkedVisible === visibleChecks.length;
+    checkAll.indeterminate = checkedVisible > 0 && checkedVisible < visibleChecks.length;
+  }
+}
+
+async function handleBulkDeleteReports() {
+  const ids = Array.from(STATE.selectedReportIds);
+  if (!ids.length) return showToast('Pilih minimal 1 kegiatan terlebih dahulu.', 'warn');
+  if (!confirm(`Yakin ingin menghapus ${ids.length} kegiatan yang dipilih secara permanen?`)) return;
+
+  setLoading(true, `Menghapus ${ids.length} kegiatan terpilih...`);
+  try {
+    const res = await apiCall('deleteReportsBatch', { ids });
+    STATE.selectedReportIds.clear();
+    showToast(res.message || `${ids.length} kegiatan berhasil dihapus.`, 'success');
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
+}
+
+function openMoveGroupModal() {
+  const ids = Array.from(STATE.selectedReportIds);
+  if (!ids.length) return showToast('Pilih minimal 1 kegiatan terlebih dahulu.', 'warn');
+
+  STATE.moveTargetGroupId = '';
+  document.getElementById('move-modal-subtitle').textContent =
+    `Memindahkan ${ids.length} kegiatan terpilih ke kelompok lain:`;
+  const searchInp = document.getElementById('search-move-target');
+  if (searchInp) searchInp.value = '';
+  renderMoveTargetList();
+  document.getElementById('modal-move-group').classList.remove('hidden');
+}
+
+function closeMoveGroupModal() {
+  document.getElementById('modal-move-group').classList.add('hidden');
+  STATE.moveTargetGroupId = '';
+}
+
+function renderMoveTargetList() {
+  const box = document.getElementById('move-target-list');
+  if (!box) return;
+  const q = (document.getElementById('search-move-target')?.value || '').toLowerCase();
+  const currentGroupId = (STATE.selectedReportGroupKey || '').startsWith('GRP:')
+    ? STATE.selectedReportGroupKey.slice(4)
+    : '';
+
+  const candidates = sortGroupsOldestFirst(STATE.groupsCache).filter(g => {
+    if (currentGroupId && g.id === currentGroupId) return false;
+    return (`${g.judulSk} ${g.nomorSk} ${g.unitKerja}`).toLowerCase().includes(q);
+  });
+
+  if (!candidates.length) {
+    box.innerHTML = '<div class="muted center" style="padding:18px;">Tidak ada kelompok tujuan lain yang tersedia. Buat kelompok baru terlebih dahulu di menu Buat Laporan.</div>';
+    return;
+  }
+
+  box.innerHTML = '';
+  candidates.forEach(g => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'move-target-item' + (STATE.moveTargetGroupId === g.id ? ' selected' : '');
+    const cleanUnit = normKey(g.unitKerja) === 'administrator pusat' ? '' : (g.unitKerja || '');
+    const unitSeg = (STATE.user && STATE.user.role === 'admin' && cleanUnit) ? ` • 🏢 ${escapeHtml(cleanUnit)}` : '';
+    btn.innerHTML = `
+      <strong>${escapeHtml(g.judulSk || '(Tanpa Judul SK)')}</strong>
+      <small>📜 SK: ${escapeHtml(g.nomorSk || '-')} (${escapeHtml(formatTanggalIndo(g.tanggalSk, false) || '-')}) • 👥 ${g.pesertaCount || (g.peserta || []).length} Peserta${unitSeg}</small>
+    `;
+    btn.onclick = () => {
+      STATE.moveTargetGroupId = g.id;
+      box.querySelectorAll('.move-target-item').forEach(el => el.classList.remove('selected'));
+      btn.classList.add('selected');
+    };
+    box.appendChild(btn);
+  });
+}
+
+async function confirmBulkMoveGroup() {
+  const ids = Array.from(STATE.selectedReportIds);
+  if (!ids.length) return showToast('Tidak ada kegiatan yang dipilih.', 'warn');
+  if (!STATE.moveTargetGroupId) return showToast('Pilih kelompok tujuan terlebih dahulu.', 'warn');
+
+  const targetObj = STATE.groupsCache.find(g => g.id === STATE.moveTargetGroupId);
+  const targetName = targetObj ? (targetObj.judulSk || targetObj.nomorSk) : 'kelompok tujuan';
+  if (!confirm(`Pindahkan ${ids.length} kegiatan ke kelompok "${targetName}"?\n\nData SK, PPK, Bendahara, Nominal & Peserta kegiatan terpilih akan disesuaikan dengan kelompok tujuan, sedangkan isi laporan tetap utuh.`)) {
+    return;
+  }
+
+  setLoading(true, `Memindahkan ${ids.length} kegiatan ke kelompok tujuan...`);
+  try {
+    const res = await apiCall('moveReportsBatch', {
+      ids,
+      targetGroupId: STATE.moveTargetGroupId
+    });
+    closeMoveGroupModal();
+    STATE.selectedReportIds.clear();
+    showToast(res.message || `${ids.length} kegiatan berhasil dipindahkan.`, 'success');
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
 }
 
 async function fetchFullReport(id) {
@@ -2309,6 +2453,7 @@ window.deleteReportById = async function (id) {
   setLoading(true, 'Menghapus laporan...');
   try {
     await apiCall('deleteReport', { id });
+    STATE.selectedReportIds.delete(id);
     showToast('Laporan dihapus.', 'success');
     await loadReportsList(true);
   } catch (e) {} finally {
@@ -3547,8 +3692,38 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   document.getElementById('btn-back-report-groups').addEventListener('click', () => {
     STATE.selectedReportGroupKey = null;
+    STATE.selectedReportIds.clear();
     renderDaftarLaporanView();
   });
+
+  // Checklist Massal, Hapus Massal & Pindah Kelompok
+  document.getElementById('check-all-reports').addEventListener('change', (e) => {
+    const checked = e.target.checked;
+    document.querySelectorAll('#reports-tbody .report-check:not(:disabled)').forEach(cb => {
+      cb.checked = checked;
+      const id = cb.dataset.id;
+      const tr = cb.closest('tr');
+      if (checked) {
+        STATE.selectedReportIds.add(id);
+        if (tr) tr.classList.add('row-selected');
+      } else {
+        STATE.selectedReportIds.delete(id);
+        if (tr) tr.classList.remove('row-selected');
+      }
+    });
+    updateBulkActionBar();
+  });
+
+  document.getElementById('btn-bulk-clear').addEventListener('click', () => {
+    STATE.selectedReportIds.clear();
+    renderReportsTable();
+  });
+  document.getElementById('btn-bulk-delete').addEventListener('click', handleBulkDeleteReports);
+  document.getElementById('btn-bulk-move').addEventListener('click', openMoveGroupModal);
+  document.getElementById('btn-close-move-modal').addEventListener('click', closeMoveGroupModal);
+  document.getElementById('btn-cancel-move-modal').addEventListener('click', closeMoveGroupModal);
+  document.getElementById('search-move-target').addEventListener('input', renderMoveTargetList);
+  document.getElementById('btn-confirm-move-group').addEventListener('click', confirmBulkMoveGroup);
   document.getElementById('btn-group-pay-excel').addEventListener('click', () => exportPayrollGroup('excel'));
   document.getElementById('btn-group-pay-pdf').addEventListener('click', () => exportPayrollGroup('pdf'));
 
