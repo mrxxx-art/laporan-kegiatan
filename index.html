@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sistem Pembuatan Laporan Kegiatan</title>
   <link rel="stylesheet" href="styles.css">
-  <!-- CDN Library Cetak & PDF Splitter -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -52,7 +51,7 @@
   <div id="app-shell" class="app-shell hidden">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <div class="brand-mini">LK</div>
+        <div class="brand-mini avatar-3d" id="brand-avatar">LK</div>
         <div>
           <div class="brand-title">Laporan Kegiatan</div>
           <div class="brand-sub" id="sidebar-role-label">User</div>
@@ -67,7 +66,7 @@
           <span>📚</span> Daftar Laporan
         </button>
         <button class="nav-item admin-only hidden" data-view="admin-users">
-          <span>👥</span> Kelola Akun (Admin)
+          <span>👥</span> Kelola Akun &amp; Unit
         </button>
         <button class="nav-item" data-view="ganti-password">
           <span>🔑</span> Ganti Password
@@ -86,300 +85,500 @@
 
     <main class="main-content">
       <header class="topbar">
-        <button class="btn-icon mobile-only" id="btn-toggle-sidebar">☰</button>
-        <h2 id="page-title">Buat Laporan Kegiatan</h2>
-        <div class="topbar-actions" id="topbar-actions"></div>
+        <div class="topbar-left">
+          <button class="btn-icon mobile-only" id="btn-toggle-sidebar">☰</button>
+          <h2 id="page-title">Buat Laporan Kegiatan</h2>
+        </div>
+        <div class="topbar-right">
+          <div class="topbar-user-pill">
+            <div class="avatar-3d avatar-sm" id="topbar-avatar">LK</div>
+            <span id="topbar-fullname">-</span>
+          </div>
+        </div>
       </header>
 
-      <!-- ================= VIEW 1: BUAT / EDIT LAPORAN ================= -->
+      <!-- ================= VIEW 1: BUAT LAPORAN (ALUR KELOMPOK -> KEGIATAN / IMPORT PDF) ================= -->
       <section id="view-buat-laporan" class="view-section active">
-        <div class="editor-toolbar">
-          <div class="editor-status">
-            <span id="edit-mode-badge" class="badge badge-blue">Laporan Baru</span>
-            <small class="muted">Semua form opsional saat simpan. Saat cetak, <b>Waktu &amp; Tempat</b> wajib diisi. Bagian kosong otomatis disembunyikan.</small>
+
+        <!-- STEPPER INDICATOR -->
+        <div class="stepper-bar">
+          <div class="step-pill active" id="step-pill-1">
+            <span class="step-num">1</span>
+            <span>Pilih / Buat Kelompok Laporan (SK &amp; Peserta)</span>
           </div>
-          <div class="toolbar-btns">
-            <button type="button" class="btn btn-outline" id="btn-reset-form">Buat Baru</button>
-            <button type="button" class="btn btn-primary" id="btn-save-report">💾 Simpan Laporan</button>
+          <div class="step-arrow">➜</div>
+          <div class="step-pill" id="step-pill-2">
+            <span class="step-num">2</span>
+            <span>Tambah Kegiatan Manual atau Upload PDF Otomatis</span>
           </div>
         </div>
 
-        <form id="report-form" class="report-form">
-          <input type="hidden" id="rep-id">
-
-          <!-- A. IDENTITAS & KELOMPOK SK -->
-          <div class="card">
+        <!-- ===== TAHAP 1: KELOMPOK LAPORAN ===== -->
+        <div id="stage-group-wrapper">
+          <div class="card card-3d">
             <div class="card-header">
-              <h3>1. Identifikasi &amp; Kelompok Laporan (SK)</h3>
-              <span class="chip">Unit Kerja tidak tercetak; SK tercetak di Daftar Bayar</span>
-            </div>
-            <div class="grid-2">
-              <div class="form-group">
-                <label>Unit Kerja Pembuat <small class="muted">(Tidak tercetak di laporan)</small></label>
-                <input type="text" id="rep-unit-kerja" placeholder="Contoh: Sub Bagian Perlengkapan / Fakultas ...">
-              </div>
-              <div class="form-group">
-                <label>Judul Laporan <small class="muted">(Tercetak di Cover)</small></label>
-                <input type="text" id="rep-judul-laporan" placeholder="Contoh: Validasi dan Verifikasi Hasil Pelabelan Aset">
+              <h3>📁 Pilih Kelompok Laporan yang Sudah Ada</h3>
+              <div class="inline-controls">
+                <button type="button" class="btn btn-sm btn-primary" id="btn-new-group-toggle">+ Buat Kelompok Baru</button>
+                <button type="button" class="btn btn-sm btn-outline" id="btn-refresh-groups">↻ Refresh</button>
               </div>
             </div>
-            <div class="form-group" style="background:#f8fafc;padding:10px 12px;border:1px dashed #94a3b8;border-radius:8px;">
-              <label>Salin Cepat dari Kelompok SK yang Sudah Ada <small class="muted">(Opsional — berguna jika membuat banyak kegiatan dalam 1 SK)</small></label>
-              <div class="input-with-btn">
-                <select id="select-copy-group">
-                  <option value="">-- Buat Kelompok SK Baru / Pilih Kelompok Tersimpan --</option>
-                </select>
-                <button type="button" class="btn btn-sm btn-secondary" id="btn-copy-group-data">📋 Isi Otomatis SK &amp; Peserta</button>
-              </div>
-            </div>
-            <div class="grid-3">
-              <div class="form-group">
-                <label>Nomor SK (Kelompok Laporan)</label>
-                <input type="text" id="rep-nomor-sk" list="datalist-nomor-sk" placeholder="Contoh: 676/UN41/HK/2026">
-                <datalist id="datalist-nomor-sk"></datalist>
-              </div>
-              <div class="form-group">
-                <label>Tanggal SK</label>
-                <input type="date" id="rep-tanggal-sk">
-              </div>
-              <div class="form-group">
-                <label>Judul SK / Nama Kelompok Tim</label>
-                <input type="text" id="rep-judul-sk" list="datalist-judul-sk" placeholder="Contoh: Pengelola Aplikasi SIMAN UNIMA">
-                <datalist id="datalist-judul-sk"></datalist>
-              </div>
+            <div id="group-cards-grid" class="group-cards-grid">
+              <div class="muted center" style="grid-column:1/-1;padding:18px;">Memuat kelompok laporan...</div>
             </div>
           </div>
 
-          <!-- B. SURAT KEPUTUSAN (GAMBAR / PDF MULTI-HALAMAN) -->
-          <div class="card">
+          <!-- FORM BUAT / EDIT KELOMPOK -->
+          <div class="card card-3d" id="group-form-card">
             <div class="card-header">
-              <h3>2. Surat Keputusan (Upload Gambar / PDF hingga 100 MB)</h3>
-              <span class="chip">PDF multi-halaman otomatis diurai jadi 1 gambar per halaman</span>
+              <h3 id="group-form-title">✨ Buat Kelompok Laporan Baru</h3>
+              <span class="chip">Diisi 1 kali di awal — otomatis dipakai seluruh kegiatan di dalamnya</span>
             </div>
-            <div class="upload-zone">
-              <input type="file" id="input-sk-files" accept="image/*,.pdf" multiple>
-              <p>Pilih satu atau beberapa file <b>Gambar (JPG/PNG)</b> atau <b>PDF</b> (maks. 100 MB per file). Otomatis diproses agar 1 gambar = 1 halaman penuh tanpa menutupi nomor halaman.</p>
+
+            <form id="group-form">
+              <input type="hidden" id="grp-id">
+
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Unit Kerja Pembuat <small class="muted">(Otomatis menurun ke seluruh laporan 1 kelompok)</small></label>
+                  <select id="grp-unit-kerja" required></select>
+                </div>
+                <div class="form-group">
+                  <label>Judul SK / Nama Kelompok Tim *</label>
+                  <input type="text" id="grp-judul-sk" placeholder="Contoh: Pengelola Aplikasi SIMAN UNIMA" required>
+                </div>
+              </div>
+
+              <div class="grid-3">
+                <div class="form-group">
+                  <label>Nomor SK (Kelompok Laporan)</label>
+                  <input type="text" id="grp-nomor-sk" placeholder="Contoh: 11/UN41/HK/HK.07.01/2026">
+                </div>
+                <div class="form-group">
+                  <label>Tanggal SK</label>
+                  <input type="date" id="grp-tanggal-sk">
+                </div>
+                <div class="form-group">
+                  <label>Nominal Satuan Default per Kegiatan (Rp)</label>
+                  <div class="input-with-btn">
+                    <input type="number" id="grp-nominal-default" placeholder="Contoh: 300000" min="0">
+                    <button type="button" class="btn btn-sm btn-outline" id="btn-grp-apply-nominal">Terapkan</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Nama PPK</label>
+                  <input type="text" id="grp-nama-ppk" placeholder="Nama lengkap Pejabat Pembuat Komitmen">
+                </div>
+                <div class="form-group">
+                  <label>NIP PPK</label>
+                  <input type="text" id="grp-nip-ppk" placeholder="NIP PPK">
+                </div>
+              </div>
+
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Nama Bendahara</label>
+                  <input type="text" id="grp-nama-bendahara" placeholder="Nama lengkap Bendahara">
+                </div>
+                <div class="form-group">
+                  <label>NIP Bendahara</label>
+                  <input type="text" id="grp-nip-bendahara" placeholder="NIP Bendahara">
+                </div>
+              </div>
+
+              <!-- Upload File SK Default Kelompok -->
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Lampiran Surat Keputusan Default Kelompok (Gambar / PDF hingga 100 MB)</label>
+                </div>
+                <div class="upload-zone">
+                  <input type="file" id="input-grp-sk-files" accept="image/*,.pdf" multiple>
+                  <p>Upload sekali di sini agar seluruh kegiatan di dalam kelompok ini otomatis memiliki halaman Surat Keputusan.</p>
+                </div>
+                <div id="grp-sk-preview-list" class="media-grid"></div>
+              </div>
+
+              <!-- Daftar Peserta Default Kelompok -->
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Daftar Peserta Default Kelompok (Daftar Hadir &amp; Daftar Bayar)</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addGroupPesertaRow()">+ Tambah Peserta</button>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table compact-table">
+                    <thead>
+                      <tr>
+                        <th style="width:40px">No</th>
+                        <th>Nama Peserta</th>
+                        <th>Jabatan</th>
+                        <th>Pangkat (mis: Pembina)</th>
+                        <th>Golongan (mis: IV/a)</th>
+                        <th style="width:130px">Satuan (Rp)</th>
+                        <th style="width:70px">Pajak</th>
+                        <th style="width:44px"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="grp-peserta-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Pengaturan Berbagi Khusus Admin -->
+              <div class="sub-block admin-only hidden" id="grp-share-panel">
+                <div class="share-box">
+                  <div class="share-box-title">🔐 Bagikan Kelompok &amp; Laporan ke Unit Kerja / User Lain (Khusus Admin)</div>
+                  <div class="grid-2">
+                    <div>
+                      <small class="muted"><b>Unit Kerja yang dapat melihat:</b></small>
+                      <div id="grp-share-units" class="check-pills"></div>
+                    </div>
+                    <div>
+                      <small class="muted"><b>User tertentu yang dapat melihat:</b></small>
+                      <div id="grp-share-users" class="check-pills"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="form-footer-bar" style="gap:10px;margin-top:16px;">
+                <button type="button" class="btn btn-outline" id="btn-reset-group">Reset Form Kelompok</button>
+                <button type="submit" class="btn btn-primary btn-lg">💾 Simpan Kelompok &amp; Lanjut Isi Kegiatan ➜</button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- ===== TAHAP 2: WORKSPACE KEGIATAN DI DALAM KELOMPOK AKTIF ===== -->
+        <div id="stage-activity-wrapper" class="hidden">
+          <!-- Banner Kelompok Aktif -->
+          <div class="active-group-banner card-3d">
+            <div>
+              <div class="banner-tag">KELOMPOK AKTIF</div>
+              <h3 id="active-grp-title">-</h3>
+              <div class="banner-meta" id="active-grp-meta">-</div>
             </div>
-            <div id="sk-preview-list" class="media-grid"></div>
+            <div class="inline-controls">
+              <button type="button" class="btn btn-sm btn-outline" id="btn-edit-active-group">✏️ Edit Data Kelompok</button>
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-back-to-groups">⬅ Ganti Kelompok</button>
+            </div>
           </div>
 
-          <!-- C. BAB I PENDAHULUAN -->
-          <div class="card">
+          <!-- PANEL UPLOAD PDF MULTI-LAPORAN OTOMATIS -->
+          <div class="card card-3d pdf-import-card">
             <div class="card-header">
-              <h3>3. BAB I — Pendahuluan</h3>
+              <h3>🤖 Import Laporan Otomatis dari File PDF (Bisa 1 atau Banyak Laporan Sekaligus)</h3>
+              <span class="chip">Contoh: Upload 1 PDF berisi Laporan 3–19 ➜ otomatis jadi 17 laporan utuh</span>
             </div>
-            <div class="form-group">
-              <label>Latar Belakang</label>
-              <textarea id="rep-latar-belakang" rows="5" placeholder="Tulis paragraf latar belakang kegiatan (pisahkan antar paragraf dengan Enter)..."></textarea>
+            <div class="upload-zone upload-zone-smart">
+              <input type="file" id="input-pdf-auto-import" accept=".pdf,application/pdf">
+              <p>Pilih file <b>PDF</b> berformat Bab I–IV (termasuk multi-laporan dalam satu PDF). Sistem otomatis membaca judul, Latar Belakang, Dasar, Tujuan, Manfaat, Sasaran, Waktu/Tempat, Diagram Alur, Kegiatan, Konseptual, Hasil, Kesimpulan &amp; Rekomendasi, serta mewarisi Unit Kerja, SK, PPK, Bendahara &amp; Peserta dari kelompok aktif.</p>
             </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Dasar Kegiatan</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-dasar', 'Contoh: Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.')">+ Tambah Dasar</button>
-              </div>
-              <input type="text" id="rep-dasar-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini didasarkan pada :">
-              <div id="list-dasar" class="dynamic-list"></div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Tujuan Kegiatan</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-tujuan', 'Tulis poin tujuan kegiatan...')">+ Tambah Tujuan</button>
-              </div>
-              <input type="text" id="rep-tujuan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini bertujuan untuk :">
-              <div id="list-tujuan" class="dynamic-list"></div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Manfaat Kegiatan</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-manfaat', 'Tulis poin manfaat kegiatan...')">+ Tambah Manfaat</button>
-              </div>
-              <input type="text" id="rep-manfaat-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Kegiatan ini memberikan manfaat utama sebagai berikut :">
-              <div id="list-manfaat" class="dynamic-list"></div>
-            </div>
-          </div>
-
-          <!-- D. BAB II PELAKSANAAN KEGIATAN -->
-          <div class="card">
-            <div class="card-header">
-              <h3>4. BAB II — Pelaksanaan Kegiatan</h3>
-              <span class="chip chip-warn">Waktu &amp; Tempat WAJIB diisi saat cetak</span>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Sasaran Kegiatan</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-sasaran', 'Tulis poin sasaran kegiatan...')">+ Tambah Sasaran</button>
-              </div>
-              <input type="text" id="rep-sasaran-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Sasaran kegiatan ini difokuskan pada :">
-              <div id="list-sasaran" class="dynamic-list"></div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Waktu dan Tempat Pelaksanaan <span class="req">*Wajib saat cetak</span></label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addWaktuItem()">+ Tambah Waktu &amp; Tempat</button>
-              </div>
-              <div id="list-waktu" class="dynamic-list"></div>
-              <small class="muted">Tips: Jika kegiatan berlangsung lebih dari 1 hari (isi Tanggal Selesai atau tambah jadwal berbeda), Daftar Hadir otomatis dibuat terpisah per hari.</small>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Diagram Alur Otomatis</label>
+            <div id="pdf-import-preview" class="hidden">
+              <div class="import-preview-bar">
+                <b id="pdf-import-summary">Terdeteksi 0 laporan</b>
                 <div class="inline-controls">
-                  <select id="rep-diagram-layout" onchange="renderFlowchartPreview()">
-                    <option value="vertical">Tata Letak: Vertikal (Atas ke Bawah)</option>
-                    <option value="zigzag">Tata Letak: 2 Kolom Alur Ular (Zig-Zag)</option>
-                  </select>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addDiagramItem()">+ Tambah Tahap</button>
+                  <button type="button" class="btn btn-sm btn-outline" id="btn-cancel-pdf-import">Batal</button>
+                  <button type="button" class="btn btn-success" id="btn-confirm-pdf-import">🚀 Simpan Semua Laporan ke Kelompok Ini</button>
                 </div>
               </div>
-              <div id="list-diagram" class="dynamic-list"></div>
-              <div id="flowchart-preview-box" class="flowchart-preview hidden"></div>
-            </div>
-          </div>
-
-          <!-- E. BAB III HASIL PELAKSANAAN KEGIATAN -->
-          <div class="card">
-            <div class="card-header">
-              <h3>5. BAB III — Hasil Pelaksanaan Kegiatan</h3>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Kegiatan Yang Dilaksanakan (Judul &amp; Sub-Judul / Poin)</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-kegiatan')">+ Tambah Judul Kegiatan</button>
-              </div>
-              <input type="text" id="rep-kegiatan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
-              <div id="list-kegiatan" class="dynamic-list"></div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Konseptual (Judul &amp; Uraian / Sub-Judul)</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-konseptual')">+ Tambah Konseptual</button>
-              </div>
-              <input type="text" id="rep-konseptual-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
-              <div id="list-konseptual" class="dynamic-list"></div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Hasil Kegiatan (Judul &amp; Sub-Judul / Poin Hasil)</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-hasil')">+ Tambah Hasil Kegiatan</button>
-              </div>
-              <div id="list-hasil" class="dynamic-list"></div>
-            </div>
-          </div>
-
-          <!-- F. BAB IV PENUTUP -->
-          <div class="card">
-            <div class="card-header">
-              <h3>6. BAB IV — Penutup</h3>
-            </div>
-            <div class="form-group">
-              <label>Kesimpulan</label>
-              <textarea id="rep-kesimpulan" rows="4" placeholder="Tulis paragraf kesimpulan kegiatan..."></textarea>
-            </div>
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Rekomendasi Kebijakan</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-rekomendasi', 'Tulis poin rekomendasi kebijakan...')">+ Tambah Rekomendasi</button>
-              </div>
-              <input type="text" id="rep-rekomendasi-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Rincian rekomendasi kebijakan tersebut adalah :">
-              <div id="list-rekomendasi" class="dynamic-list"></div>
-            </div>
-          </div>
-
-          <!-- G. LAMPIRAN -->
-          <div class="card">
-            <div class="card-header">
-              <h3>7. Lampiran (Upload Foto / Dokumentasi hingga 100 MB)</h3>
-              <span class="chip">Otomatis dirapikan pada halaman A4</span>
-            </div>
-            <div class="upload-zone">
-              <input type="file" id="input-lampiran-files" accept="image/*" multiple>
-              <p>Pilih satu atau lebih gambar dokumentasi (maks. 100 MB per file). Anda dapat memberi keterangan singkat pada setiap foto.</p>
-            </div>
-            <div id="lampiran-preview-list" class="media-grid"></div>
-          </div>
-
-          <!-- H. DATA PESERTA, DAFTAR HADIR & DAFTAR BAYAR -->
-          <div class="card">
-            <div class="card-header">
-              <h3>8. Data Peserta, Honorarium, PPK &amp; Bendahara (Daftar Hadir &amp; Daftar Bayar)</h3>
-              <span class="chip">Pajak Otomatis: Gol. IV = 15% | Gol. III = 5% | Gol. II/I/Honorer/PPPK = 0%</span>
-            </div>
-
-            <div class="grid-3">
-              <div class="form-group">
-                <label>Nominal Satuan Default per Kegiatan (Rp)</label>
-                <div class="input-with-btn">
-                  <input type="number" id="rep-nominal-default" placeholder="Contoh: 150000" min="0">
-                  <button type="button" class="btn btn-sm btn-outline" id="btn-apply-nominal">Terapkan ke Semua</button>
-                </div>
-              </div>
-              <div class="form-group">
-                <label>Nama PPK</label>
-                <input type="text" id="rep-nama-ppk" placeholder="Nama lengkap Pejabat Pembuat Komitmen">
-              </div>
-              <div class="form-group">
-                <label>NIP PPK</label>
-                <input type="text" id="rep-nip-ppk" placeholder="NIP PPK">
-              </div>
-            </div>
-
-            <div class="grid-2">
-              <div class="form-group">
-                <label>Nama Bendahara</label>
-                <input type="text" id="rep-nama-bendahara" placeholder="Nama lengkap Bendahara">
-              </div>
-              <div class="form-group">
-                <label>NIP Bendahara</label>
-                <input type="text" id="rep-nip-bendahara" placeholder="NIP Bendahara">
-              </div>
-            </div>
-
-            <div class="sub-block">
-              <div class="sub-header">
-                <label>Daftar Peserta Kegiatan</label>
-                <button type="button" class="btn btn-sm btn-secondary" onclick="addPesertaRow()">+ Tambah Peserta</button>
-              </div>
-              <div class="table-responsive">
-                <table class="data-table compact-table" id="peserta-table">
+              <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
+                <table class="data-table compact-table">
                   <thead>
                     <tr>
                       <th style="width:40px">No</th>
-                      <th>Nama Peserta</th>
-                      <th>Jabatan</th>
-                      <th>Pangkat (mis: Pembina)</th>
-                      <th>Golongan (mis: IV/a)</th>
-                      <th style="width:130px">Satuan (Rp)</th>
-                      <th style="width:70px">Pajak</th>
-                      <th style="width:44px"></th>
+                      <th>Judul Laporan Terbaca</th>
+                      <th>Tanggal &amp; Lokasi</th>
+                      <th>Kelengkapan Bagian</th>
                     </tr>
                   </thead>
-                  <tbody id="peserta-tbody"></tbody>
+                  <tbody id="pdf-import-tbody"></tbody>
                 </table>
               </div>
             </div>
           </div>
 
-          <div class="form-footer-bar">
-            <button type="button" class="btn btn-primary btn-lg" id="btn-save-report-bottom">💾 Simpan Laporan</button>
+          <!-- TOOLBAR EDITOR KEGIATAN MANUAL -->
+          <div class="editor-toolbar">
+            <div class="editor-status">
+              <span id="edit-mode-badge" class="badge badge-blue">Kegiatan Baru</span>
+              <small class="muted">Unit Kerja &amp; SK otomatis mengikuti Kelompok. Saat cetak, <b>Waktu &amp; Tempat</b> wajib diisi.</small>
+            </div>
+            <div class="toolbar-btns">
+              <button type="button" class="btn btn-outline" id="btn-reset-form">+ Kegiatan Baru</button>
+              <button type="button" class="btn btn-primary" id="btn-save-report">💾 Simpan Laporan</button>
+            </div>
           </div>
-        </form>
+
+          <form id="report-form" class="report-form">
+            <input type="hidden" id="rep-id">
+            <input type="hidden" id="rep-group-id">
+
+            <!-- 1. IDENTITAS KEGIATAN -->
+            <div class="card card-3d">
+              <div class="card-header">
+                <h3>1. Judul Laporan &amp; Identitas Kelompok</h3>
+                <span class="chip">Unit Kerja otomatis mengikuti Kelompok Laporan</span>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Judul Laporan <small class="muted">(Tercetak di Cover)</small></label>
+                  <input type="text" id="rep-judul-laporan" placeholder="Contoh: Pengisian Dokumentasi BMN Bulan Juli (54 NUP)">
+                </div>
+                <div class="form-group">
+                  <label>Unit Kerja Pembuat <small class="muted">(Otomatis dari Kelompok — tidak tercetak)</small></label>
+                  <input type="text" id="rep-unit-kerja" readonly style="background:#f1f5f9;">
+                </div>
+              </div>
+              <div class="grid-3">
+                <div class="form-group">
+                  <label>Nomor SK</label>
+                  <input type="text" id="rep-nomor-sk" readonly style="background:#f1f5f9;">
+                </div>
+                <div class="form-group">
+                  <label>Tanggal SK</label>
+                  <input type="date" id="rep-tanggal-sk" readonly style="background:#f1f5f9;">
+                </div>
+                <div class="form-group">
+                  <label>Judul SK / Kelompok</label>
+                  <input type="text" id="rep-judul-sk" readonly style="background:#f1f5f9;">
+                </div>
+              </div>
+
+              <!-- Berbagi Khusus Admin per Laporan -->
+              <div class="sub-block admin-only hidden" id="rep-share-panel">
+                <div class="share-box">
+                  <div class="share-box-title">🔐 Pengaturan Berbagi Laporan Ini (Khusus Admin)</div>
+                  <div class="grid-2">
+                    <div>
+                      <small class="muted"><b>Unit Kerja yang dapat melihat:</b></small>
+                      <div id="rep-share-units" class="check-pills"></div>
+                    </div>
+                    <div>
+                      <small class="muted"><b>User tertentu yang dapat melihat:</b></small>
+                      <div id="rep-share-users" class="check-pills"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. SURAT KEPUTUSAN -->
+            <div class="card card-3d">
+              <div class="card-header">
+                <h3>2. Surat Keputusan (Upload Gambar / PDF hingga 100 MB)</h3>
+                <span class="chip">Otomatis mewarisi SK Kelompok (bisa ditambah/ubah khusus kegiatan ini)</span>
+              </div>
+              <div class="upload-zone">
+                <input type="file" id="input-sk-files" accept="image/*,.pdf" multiple>
+                <p>Pilih file <b>Gambar (JPG/PNG)</b> atau <b>PDF</b> (maks. 100 MB). PDF multi-halaman diurai otomatis menjadi 1 gambar per halaman.</p>
+              </div>
+              <div id="sk-preview-list" class="media-grid"></div>
+            </div>
+
+            <!-- 3. BAB I PENDAHULUAN -->
+            <div class="card card-3d">
+              <div class="card-header"><h3>3. BAB I — Pendahuluan</h3></div>
+              <div class="form-group">
+                <label>Latar Belakang</label>
+                <textarea id="rep-latar-belakang" rows="5" placeholder="Tulis paragraf latar belakang kegiatan (pisahkan antar paragraf dengan Enter)..."></textarea>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Dasar Kegiatan</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-dasar', 'Contoh: Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.')">+ Tambah Dasar</button>
+                </div>
+                <input type="text" id="rep-dasar-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini didasarkan pada :">
+                <div id="list-dasar" class="dynamic-list"></div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Tujuan Kegiatan</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-tujuan', 'Tulis poin tujuan kegiatan...')">+ Tambah Tujuan</button>
+                </div>
+                <input type="text" id="rep-tujuan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini bertujuan untuk :">
+                <div id="list-tujuan" class="dynamic-list"></div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Manfaat Kegiatan</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-manfaat', 'Tulis poin manfaat kegiatan...')">+ Tambah Manfaat</button>
+                </div>
+                <input type="text" id="rep-manfaat-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Kegiatan ini memberikan manfaat utama sebagai berikut :">
+                <div id="list-manfaat" class="dynamic-list"></div>
+              </div>
+            </div>
+
+            <!-- 4. BAB II PELAKSANAAN -->
+            <div class="card card-3d">
+              <div class="card-header">
+                <h3>4. BAB II — Pelaksanaan Kegiatan</h3>
+                <span class="chip chip-warn">Waktu &amp; Tempat WAJIB diisi saat cetak</span>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Sasaran Kegiatan</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-sasaran', 'Tulis poin sasaran kegiatan...')">+ Tambah Sasaran</button>
+                </div>
+                <input type="text" id="rep-sasaran-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                <div id="list-sasaran" class="dynamic-list"></div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Waktu dan Tempat Pelaksanaan <span class="req">*Wajib saat cetak</span></label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addWaktuItem()">+ Tambah Waktu &amp; Tempat</button>
+                </div>
+                <div id="list-waktu" class="dynamic-list"></div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Diagram Alur Otomatis</label>
+                  <div class="inline-controls">
+                    <select id="rep-diagram-layout" onchange="renderFlowchartPreview()">
+                      <option value="vertical">Tata Letak: Vertikal (Atas ke Bawah)</option>
+                      <option value="zigzag">Tata Letak: 2 Kolom Alur Ular (Zig-Zag)</option>
+                    </select>
+                    <button type="button" class="btn btn-sm btn-secondary" onclick="addDiagramItem()">+ Tambah Tahap</button>
+                  </div>
+                </div>
+                <div id="list-diagram" class="dynamic-list"></div>
+                <div id="flowchart-preview-box" class="flowchart-preview hidden"></div>
+              </div>
+            </div>
+
+            <!-- 5. BAB III HASIL PELAKSANAAN -->
+            <div class="card card-3d">
+              <div class="card-header"><h3>5. BAB III — Hasil Pelaksanaan Kegiatan</h3></div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Kegiatan Yang Dilaksanakan (Judul &amp; Sub-Judul / Poin)</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-kegiatan')">+ Tambah Judul Kegiatan</button>
+                </div>
+                <input type="text" id="rep-kegiatan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                <div id="list-kegiatan" class="dynamic-list"></div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Konseptual (Judul &amp; Uraian / Sub-Judul)</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-konseptual')">+ Tambah Konseptual</button>
+                </div>
+                <input type="text" id="rep-konseptual-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                <div id="list-konseptual" class="dynamic-list"></div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Hasil Kegiatan (Judul &amp; Sub-Judul / Poin Hasil)</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-hasil')">+ Tambah Hasil Kegiatan</button>
+                </div>
+                <div id="list-hasil" class="dynamic-list"></div>
+              </div>
+            </div>
+
+            <!-- 6. BAB IV PENUTUP -->
+            <div class="card card-3d">
+              <div class="card-header"><h3>6. BAB IV — Penutup</h3></div>
+              <div class="form-group">
+                <label>Kesimpulan</label>
+                <textarea id="rep-kesimpulan" rows="4" placeholder="Tulis paragraf kesimpulan kegiatan..."></textarea>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Rekomendasi Kebijakan</label>
+                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-rekomendasi', 'Tulis poin rekomendasi kebijakan...')">+ Tambah Rekomendasi</button>
+                </div>
+                <input type="text" id="rep-rekomendasi-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                <div id="list-rekomendasi" class="dynamic-list"></div>
+              </div>
+            </div>
+
+            <!-- 7. LAMPIRAN -->
+            <div class="card card-3d">
+              <div class="card-header">
+                <h3>7. Lampiran (Upload Foto / Dokumentasi hingga 100 MB)</h3>
+                <span class="chip">Otomatis dirapikan pada halaman A4</span>
+              </div>
+              <div class="upload-zone">
+                <input type="file" id="input-lampiran-files" accept="image/*" multiple>
+                <p>Pilih satu atau lebih gambar dokumentasi (maks. 100 MB per file).</p>
+              </div>
+              <div id="lampiran-preview-list" class="media-grid"></div>
+            </div>
+
+            <!-- 8. PESERTA & HONORARIUM PER KEGIATAN (DEFAULT DARI KELOMPOK, BISA DIHILANGKAN/DIUBAH) -->
+            <div class="card card-3d">
+              <div class="card-header">
+                <h3>8. Peserta &amp; Honorarium Khusus Kegiatan Ini</h3>
+                <span class="chip">Default mengikuti Kelompok — hapus (✕) peserta yang tidak hadir pada kegiatan ini</span>
+              </div>
+              <div class="grid-3">
+                <div class="form-group">
+                  <label>Nominal Satuan Kegiatan Ini (Rp)</label>
+                  <div class="input-with-btn">
+                    <input type="number" id="rep-nominal-default" min="0">
+                    <button type="button" class="btn btn-sm btn-outline" id="btn-apply-nominal">Terapkan</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label>Nama PPK</label>
+                  <input type="text" id="rep-nama-ppk">
+                </div>
+                <div class="form-group">
+                  <label>NIP PPK</label>
+                  <input type="text" id="rep-nip-ppk">
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="form-group">
+                  <label>Nama Bendahara</label>
+                  <input type="text" id="rep-nama-bendahara">
+                </div>
+                <div class="form-group">
+                  <label>NIP Bendahara</label>
+                  <input type="text" id="rep-nip-bendahara">
+                </div>
+              </div>
+              <div class="sub-block">
+                <div class="sub-header">
+                  <label>Daftar Peserta Kegiatan Ini</label>
+                  <div class="inline-controls">
+                    <button type="button" class="btn btn-sm btn-outline" id="btn-reload-grp-peserta">↻ Muat Ulang Peserta Kelompok</button>
+                    <button type="button" class="btn btn-sm btn-secondary" onclick="addPesertaRow()">+ Tambah Peserta</button>
+                  </div>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table compact-table" id="peserta-table">
+                    <thead>
+                      <tr>
+                        <th style="width:40px">No</th>
+                        <th>Nama Peserta</th>
+                        <th>Jabatan</th>
+                        <th>Pangkat</th>
+                        <th>Golongan</th>
+                        <th style="width:130px">Satuan (Rp)</th>
+                        <th style="width:70px">Pajak</th>
+                        <th style="width:44px"></th>
+                      </tr>
+                    </thead>
+                    <tbody id="peserta-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-footer-bar">
+              <button type="button" class="btn btn-primary btn-lg" id="btn-save-report-bottom">💾 Simpan Laporan</button>
+            </div>
+          </form>
+        </div>
       </section>
 
       <!-- ================= VIEW 2: DAFTAR LAPORAN ================= -->
       <section id="view-daftar-laporan" class="view-section">
-        <!-- Panel Cetak Daftar Bayar Per Kelompok -->
-        <div class="card group-pay-card">
+        <div class="card card-3d group-pay-card">
           <div class="card-header">
-            <h3>💰 Cetak Daftar Bayar Per Kelompok Kegiatan (Berdasarkan Nomor &amp; Judul SK)</h3>
+            <h3>💰 Cetak Daftar Bayar Per Kelompok Kegiatan (Berdasarkan Kelompok SK)</h3>
             <span class="chip">Jumlah kegiatan dihitung otomatis dari berapa kali nama peserta muncul per laporan</span>
           </div>
           <div class="group-pay-controls">
@@ -391,8 +590,7 @@
           </div>
         </div>
 
-        <!-- Tabel Daftar Laporan -->
-        <div class="card">
+        <div class="card card-3d">
           <div class="card-header">
             <h3>📚 Daftar Laporan Tersimpan</h3>
             <div class="inline-controls">
@@ -421,10 +619,11 @@
         </div>
       </section>
 
-      <!-- ================= VIEW 3: ADMIN KELOLA AKUN ================= -->
+      <!-- ================= VIEW 3: ADMIN KELOLA AKUN & UNIT KERJA ================= -->
       <section id="view-admin-users" class="view-section">
         <div class="grid-2">
-          <div class="card">
+          <!-- Tambah Akun -->
+          <div class="card card-3d">
             <div class="card-header"><h3>➕ Tambah Akun User Baru</h3></div>
             <form id="form-add-user">
               <div class="form-group">
@@ -440,8 +639,8 @@
                 <input type="text" id="new-u-nama" required placeholder="Nama lengkap pengguna">
               </div>
               <div class="form-group">
-                <label>Unit Kerja</label>
-                <input type="text" id="new-u-unit" placeholder="Fakultas / Bagian / Unit">
+                <label>Unit Kerja <small class="muted">(Menentukan isolasi akses laporan antar unit)</small></label>
+                <select id="new-u-unit" required></select>
               </div>
               <div class="form-group">
                 <label>Role</label>
@@ -454,18 +653,29 @@
             </form>
           </div>
 
-          <div class="card">
-            <div class="card-header"><h3>🏛️ Pengaturan Logo Cover UNIMA</h3></div>
-            <p class="muted">Upload file PNG/JPG Logo UNIMA agar otomatis tercetak pada cover seluruh laporan (jika belum menaruh <code>logo-unima.png</code> di repository GitHub).</p>
-            <div class="logo-admin-box">
-              <img id="admin-logo-preview" src="logo-unima.png" alt="Logo UNIMA" onerror="this.style.display='none'">
-              <input type="file" id="input-admin-logo" accept="image/*">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-upload-logo">Simpan Logo Cover</button>
+          <!-- Kelola Daftar Unit Kerja + Logo Cover -->
+          <div style="display:flex;flex-direction:column;gap:18px;">
+            <div class="card card-3d" style="margin-bottom:0;">
+              <div class="card-header"><h3>🏢 Kelola Daftar Unit Kerja</h3></div>
+              <form id="form-add-unit" class="input-with-btn" style="margin-bottom:12px;">
+                <input type="text" id="new-unit-name" placeholder="Nama Unit Kerja baru (mis: Fakultas Teknik)" required>
+                <button type="submit" class="btn btn-secondary btn-sm">+ Tambah</button>
+              </form>
+              <div id="units-list-box" class="units-list-box"></div>
+            </div>
+
+            <div class="card card-3d" style="margin-bottom:0;">
+              <div class="card-header"><h3>🏛️ Pengaturan Logo Cover UNIMA</h3></div>
+              <div class="logo-admin-box">
+                <img id="admin-logo-preview" src="logo-unima.png" alt="Logo UNIMA" onerror="this.style.display='none'">
+                <input type="file" id="input-admin-logo" accept="image/*">
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-upload-logo">Simpan Logo Cover</button>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="card">
+        <div class="card card-3d">
           <div class="card-header">
             <h3>👥 Daftar Akun Terdaftar</h3>
             <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-users">↻ Refresh</button>
@@ -490,7 +700,7 @@
 
       <!-- ================= VIEW 4: GANTI PASSWORD ================= -->
       <section id="view-ganti-password" class="view-section">
-        <div class="card" style="max-width:480px;">
+        <div class="card card-3d" style="max-width:480px;">
           <div class="card-header"><h3>🔑 Ganti Password Akun</h3></div>
           <form id="form-change-password">
             <div class="form-group">
