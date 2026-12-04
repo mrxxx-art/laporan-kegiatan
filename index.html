@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Buat Laporan Kegiatan</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=3.1">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -657,10 +657,10 @@
           <div style="display:flex;flex-direction:column;gap:18px;">
             <div class="card card-3d" style="margin-bottom:0;">
               <div class="card-header"><h3>🏢 Kelola Daftar Unit Kerja</h3></div>
-              <form id="form-add-unit" class="input-with-btn" style="margin-bottom:12px;">
-                <input type="text" id="new-unit-name" placeholder="Nama Unit Kerja baru (mis: Fakultas Teknik)" required>
-                <button type="submit" class="btn btn-secondary btn-sm">+ Tambah</button>
-              </form>
+              <form id="form-add-unit" class="input-with-btn" style="margin-bottom:12px;" onsubmit="submitAddUnit(event); return false;">
+  <input type="text" id="new-unit-name" placeholder="Nama Unit Kerja baru (mis: Fakultas Teknik)" required>
+  <button type="button" class="btn btn-secondary btn-sm" onclick="submitAddUnit(event)">+ Tambah</button>
+</form>
               <div id="units-list-box" class="units-list-box"></div>
             </div>
 
@@ -722,6 +722,6 @@
     </main>
   </div>
 
-  <script src="app.js" defer></script>
+  <script src="app.js?v=3.1" defer></script>
 </body>
 </html>
