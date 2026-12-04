@@ -3366,7 +3366,9 @@ function generatePayrollPDF(meta, rows) {
 
   const renderAttempt = (splitAtRowIdx, compact) => {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-    doc.setFont('helvetica', 'bold');
+
+    // JUDUL & KETERANGAN SK: TIDAK BOLD SEMUA (normal)
+    doc.setFont('helvetica', 'normal');
     doc.setFontSize(compact ? 9.5 : 10);
     const yAfterTitle = drawJustifiedBlock(doc, titleText, mL, compact ? 12 : 14, tableW, compact ? 4.4 : 4.8);
 
@@ -3421,20 +3423,17 @@ function generatePayrollPDF(meta, rows) {
   const sigY = res.finalY + (res.compact ? 5.5 : 8);
   const ttdGap = res.compact ? 17 : 20;
 
-  doc.setFont('helvetica', 'normal');
+  // BLOK TANDA TANGAN PPK & BENDAHARA: BOLD SEMUA
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(res.compact ? 8.6 : 9);
   doc.text('Setuju Dibayar:', 34, sigY);
   doc.text('Pejabat Pembuat Komitmen', 34, sigY + 4.3);
-  doc.setFont('helvetica', 'bold');
   doc.text(meta.namaPpk, 34, sigY + ttdGap);
-  doc.setFont('helvetica', 'normal');
   doc.text(`NIP. ${meta.nipPpk}`, 34, sigY + ttdGap + 4.3);
 
   doc.text('Lunas Dibayar', 192, sigY);
   doc.text('Bendahara,', 192, sigY + 4.3);
-  doc.setFont('helvetica', 'bold');
   doc.text(meta.namaBendahara, 192, sigY + ttdGap);
-  doc.setFont('helvetica', 'normal');
   doc.text(`NIP. ${meta.nipBendahara}`, 192, sigY + ttdGap + 4.3);
 
   doc.save(`${meta.filePrefix}.pdf`);
@@ -3455,8 +3454,9 @@ async function generatePayrollExcel(meta, rows) {
     { width: 15 }, { width: 16 }, { width: 14 }, { width: 16 }, { width: 13 }, { width: 13 }
   ];
 
+  // JUDUL & KETERANGAN SK: TIDAK BOLD SEMUA
   ws.mergeCells('A1:K1');
-  ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM ${String(meta.judulTim || '').trim().toUpperCase()}`;
+  ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM TIM ${String(meta.judulTim || '').trim().toUpperCase()}`;
   ws.getCell('A1').font = { bold: false, size: 10.5 };
   ws.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
   ws.getRow(1).height = 28;
@@ -3523,6 +3523,7 @@ async function generatePayrollExcel(meta, rows) {
   }
   if (rows.length > 13) ws.getRow(endRow - 2).addPageBreak();
 
+  // BLOK TANDA TANGAN PPK & BENDAHARA: BOLD SEMUA
   const sig = totRow + 2;
   ws.getCell(`B${sig}`).value = 'Setuju Dibayar:';
   ws.getCell(`B${sig + 1}`).value = 'Pejabat Pembuat Komitmen';
@@ -3535,6 +3536,7 @@ async function generatePayrollExcel(meta, rows) {
   [`B${sig}`, `B${sig + 1}`, `B${sig + 5}`, `B${sig + 6}`, `G${sig}`, `G${sig + 1}`, `G${sig + 5}`, `G${sig + 6}`].forEach(ref => {
     ws.getCell(ref).font = { bold: true };
   });
+
   const buf = await wb.xlsx.writeBuffer();
   downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${meta.filePrefix}.xlsx`);
 }
