@@ -3319,7 +3319,7 @@ function generatePayrollPDF(meta, rows) {
   };
 
   const cleanTim = String(meta.judulTim || '').replace(/\s+/g, ' ').trim().toUpperCase();
-  const titleText = `DAFTAR PEMBAYARAN HONORARIUM TIM ${cleanTim}`;
+  const titleText = `DAFTAR PEMBAYARAN HONORARIUM ${cleanTim}`;
   const skText = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
 
   const renderAttempt = (splitAtRowIdx, compact) => {
