@@ -3261,19 +3261,28 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-group-pay-excel').addEventListener('click', () => exportPayrollGroup('excel'));
   document.getElementById('btn-group-pay-pdf').addEventListener('click', () => exportPayrollGroup('pdf'));
 
-  // Admin: Unit Kerja, User, Logo
-  document.getElementById('form-add-unit').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const namaUnit = document.getElementById('new-unit-name').value.trim();
-    if (!namaUnit) return;
+  // Fungsi global Tambah Unit Kerja (anti-reload)
+  window.submitAddUnit = async function (e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const inp = document.getElementById('new-unit-name');
+    const namaUnit = inp ? inp.value.trim() : '';
+    if (!namaUnit) {
+      showToast('Masukkan nama Unit Kerja terlebih dahulu.', 'warn');
+      return false;
+    }
     setLoading(true, 'Menambahkan Unit Kerja...');
     try {
       const res = await apiCall('addUnit', { namaUnit });
-      showToast(res.message, 'success');
-      document.getElementById('new-unit-name').value = '';
+      showToast(res.message || 'Unit Kerja berhasil ditambahkan.', 'success');
+      inp.value = '';
       await loadUnitsList(true);
-    } catch (err) {} finally { setLoading(false); }
-  });
+    } catch (err) {
+      // Pesan error sudah ditampilkan otomatis oleh apiCall
+    } finally {
+      setLoading(false);
+    }
+    return false;
+  };
 
   document.getElementById('form-add-user').addEventListener('submit', async (e) => {
     e.preventDefault();
