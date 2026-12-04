@@ -4,10 +4,10 @@
   Referrer-Policy: strict-origin-when-cross-origin
 
 /*.css
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache, must-revalidate
 
 /*.js
-  Cache-Control: public, max-age=3600
+  Cache-Control: no-cache, must-revalidate
 
 /*.png
   Cache-Control: public, max-age=86400
