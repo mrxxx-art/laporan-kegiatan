@@ -3315,7 +3315,7 @@ document.addEventListener('DOMContentLoaded', () => {
       STATE.coverLogoDataUrl = opt.dataUrl;
       await MediaCacheDB.set(res.fileId, opt.dataUrl);
       updateAdminLogoPreview(opt.dataUrl);
-      showToast('Logo cover UNIMA berhasil disimpan!', 'success');
+      showToast('Logo cover berhasil disimpan!', 'success');
     } catch (e) {} finally { setLoading(false); }
   });
 
