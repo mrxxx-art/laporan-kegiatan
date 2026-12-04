@@ -29,6 +29,7 @@ const STATE = {
   selectedReportGroupKey: null,
   selectedReportIds: new Set(),
   moveTargetGroupId: '',
+  editGroupReturnTo: null,
   grpSkMedia: [],
   skMedia: [],
   lampiranMedia: [],
@@ -344,6 +345,7 @@ function forceLogout(reasonMsg) {
   STATE.activeGroup = null;
 STATE.selectedReportGroupKey = null;
 STATE.selectedReportIds.clear();
+STATE.editGroupReturnTo = null;
 STATE.reportsCache = [];
   STATE.groupsCache = [];
   localStorage.removeItem(STORAGE_KEY_SESSION);
@@ -742,7 +744,10 @@ function renderGroupCards() {
 function resetGroupForm() {
   document.getElementById('group-form').reset();
   document.getElementById('grp-id').value = '';
+  STATE.editGroupReturnTo = null;
   document.getElementById('group-form-title').textContent = '✨ Buat Kelompok Laporan Baru';
+  const saveBtn = document.getElementById('btn-save-group');
+  if (saveBtn) saveBtn.textContent = '💾 Simpan Kelompok & Lanjut Isi Kegiatan ➜';
   populateUnitDropdowns();
   document.getElementById('grp-peserta-tbody').innerHTML = '';
   STATE.grpSkMedia = [];
@@ -809,14 +814,21 @@ function collectPesertaFromTbody(tbodyId) {
   return peserta;
 }
 
-window.editGroupById = async function (id) {
+window.editGroupById = async function (id, returnTo = null) {
   setLoading(true, 'Memuat data kelompok...');
   try {
     const res = await apiCall('getGroup', { id });
     const g = res.group;
     resetGroupForm();
+    STATE.editGroupReturnTo = returnTo;
     document.getElementById('grp-id').value = g.id || '';
     document.getElementById('group-form-title').textContent = '✏️ Edit Kelompok: ' + (g.judulSk || g.nomorSk);
+    const saveBtn = document.getElementById('btn-save-group');
+    if (saveBtn) {
+      saveBtn.textContent = (returnTo === 'daftar-laporan')
+        ? '💾 Simpan Perubahan & Kembali ke Daftar Laporan'
+        : '💾 Simpan Kelompok & Lanjut Isi Kegiatan ➜';
+    }
     const uSel = document.getElementById('grp-unit-kerja');
     const cleanUnit = normKey(g.unitKerja) === 'administrator pusat' ? '' : (g.unitKerja || '');
     if (uSel && STATE.user && STATE.user.role === 'admin') {
@@ -844,6 +856,7 @@ window.editGroupById = async function (id) {
 
     STATE.grpSkMedia = (g.skFiles || []).map(f => ({ fileId: f.fileId, name: f.name, dataUrl: '' }));
     renderSharePanels(g.sharedUnits || [], g.sharedUsers || [], null, null);
+    switchView('buat-laporan');
     showStage(1);
     document.getElementById('group-form-card').scrollIntoView({ behavior: 'smooth' });
     await ensureMediaDataUrls(STATE.grpSkMedia);
@@ -2018,6 +2031,7 @@ function buildReportGroupsSummary() {
       tanggalSk: normalizeIsoDate(g.tanggalSk),
       judulSk: g.judulSk || '',
       unitKerja: normKey(g.unitKerja) === 'administrator pusat' ? '' : (g.unitKerja || ''),
+      createdBy: g.createdBy || '',
       createdAt: g.createdAt || '9999',
       reports: []
     };
@@ -2066,6 +2080,14 @@ function buildReportGroupsSummary() {
   // Urutan kelompok: paling awal dibuat berada di paling atas
   result.sort((a, b) => String(a.createdAt || '9999').localeCompare(String(b.createdAt || '9999')));
   return result;
+}
+
+function canModifyGroupObj(g) {
+  if (!g || !g.groupId || !STATE.user) return false;
+  if (STATE.user.role === 'admin') return true;
+  if (g.createdBy && normKey(g.createdBy) === normKey(STATE.user.username)) return true;
+  if (STATE.user.unitKerja && g.unitKerja && normKey(g.unitKerja) === normKey(STATE.user.unitKerja)) return true;
+  return false;
 }
 
 function populateGroupBayarDropdown() {
@@ -2179,12 +2201,21 @@ function renderDaftarLaporanGroups() {
     `;
 
     const act = card.querySelector('.group-card-actions');
-    const bView = document.createElement('button');
-    bView.type = 'button';
-    bView.className = 'btn btn-primary btn-sm';
-    bView.textContent = `👁️ Lihat (${g.reports.length} Kegiatan)`;
-    bView.onclick = () => window.openReportGroupDetail(g.key);
-    act.appendChild(bView);
+  const bView = document.createElement('button');
+  bView.type = 'button';
+  bView.className = 'btn btn-primary btn-sm';
+  bView.textContent = `👁️ Lihat (${g.reports.length} Kegiatan)`;
+  bView.onclick = () => window.openReportGroupDetail(g.key);
+  act.appendChild(bView);
+
+  if (canModifyGroupObj(g)) {
+    const bEdit = document.createElement('button');
+    bEdit.type = 'button';
+    bEdit.className = 'btn btn-outline btn-xs';
+    bEdit.textContent = '✏️ Edit Kelompok';
+    bEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
+    act.appendChild(bEdit);
+  }
 
     if (g.reports.length) {
       const bXls = document.createElement('button');
@@ -2226,10 +2257,21 @@ function renderReportGroupDetail(g) {
     <div class="gdb-pill">✅ Total Bersih: <b>Rp ${formatRupiah(g.totalBersih)}</b></div>
   `;
 
-  document.getElementById('btn-detail-pay-excel').onclick = () => window.exportPayrollGroupDirect(g.groupId, g.nomorSk, g.judulSk, 'excel');
-  document.getElementById('btn-detail-pay-pdf').onclick = () => window.exportPayrollGroupDirect(g.groupId, g.nomorSk, g.judulSk, 'pdf');
+  const btnDetailEdit = document.getElementById('btn-detail-edit-group');
+if (btnDetailEdit) {
+  if (canModifyGroupObj(g)) {
+    btnDetailEdit.classList.remove('hidden');
+    btnDetailEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
+  } else {
+    btnDetailEdit.classList.add('hidden');
+    btnDetailEdit.onclick = null;
+  }
+}
 
-  renderReportsTable(g.reports);
+document.getElementById('btn-detail-pay-excel').onclick = () => window.exportPayrollGroupDirect(g.groupId, g.nomorSk, g.judulSk, 'excel');
+document.getElementById('btn-detail-pay-pdf').onclick = () => window.exportPayrollGroupDirect(g.groupId, g.nomorSk, g.judulSk, 'pdf');
+
+renderReportsTable(g.reports);
 }
 
 function renderReportsTable(sourceList = null) {
@@ -3620,9 +3662,24 @@ document.addEventListener('DOMContentLoaded', () => {
     setLoading(true, 'Menyimpan Kelompok Laporan...');
     try {
       const res = await apiCall('saveGroup', { group });
+      const returnToDaftar = STATE.editGroupReturnTo === 'daftar-laporan';
+      const prevDetailKey = STATE.selectedReportGroupKey;
+      STATE.editGroupReturnTo = null;
+      const saveBtn = document.getElementById('btn-save-group');
+      if (saveBtn) saveBtn.textContent = '💾 Simpan Kelompok & Lanjut Isi Kegiatan ➜';
+
       showToast(res.message, 'success');
       await loadGroupsList(true);
-      await activateGroupWorkspace(res.group);
+
+      if (returnToDaftar) {
+        switchView('daftar-laporan');
+        if (prevDetailKey) {
+          STATE.selectedReportGroupKey = prevDetailKey;
+          renderDaftarLaporanView();
+        }
+      } else {
+        await activateGroupWorkspace(res.group);
+      }
     } catch (err) {} finally {
       setLoading(false);
     }
