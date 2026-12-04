@@ -304,3 +304,85 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
   .report-groups-grid { grid-template-columns: 1fr; }
   .rg-money-row { grid-template-columns: 1fr; }
 }
+
+
+/* ================= CHECKLIST, BAR AKSI MASSAL & MODAL PINDAH KELOMPOK ================= */
+.bulk-checkbox {
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+  accent-color: var(--primary);
+}
+.bulk-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%);
+  border: 1.5px solid #93c5fd;
+  border-radius: 12px;
+  box-shadow: 0 3px 0 #bfdbfe;
+}
+.row-selected td {
+  background: #eff6ff !important;
+}
+.modal-card {
+  width: 100%;
+  max-width: 600px;
+  max-height: 88vh;
+  overflow-y: auto;
+  margin: 16px;
+}
+.move-info-note {
+  background: #fefce8;
+  border: 1px solid #fde047;
+  color: #854d0e;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.move-target-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.move-target-item {
+  width: 100%;
+  text-align: left;
+  background: #f8fafc;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 11px;
+  padding: 10px 13px;
+  cursor: pointer;
+  transition: all .14s;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.move-target-item:hover {
+  border-color: var(--primary);
+  background: #eff6ff;
+}
+.move-target-item.selected {
+  border-color: var(--primary);
+  background: #dbeafe;
+  box-shadow: 0 3px 0 #93c5fd;
+}
+.move-target-item strong {
+  display: block;
+  font-size: 13.5px;
+  color: #0f172a;
+  margin-bottom: 3px;
+}
+.move-target-item small {
+  display: block;
+  font-size: 12px;
+  color: #475569;
+}
