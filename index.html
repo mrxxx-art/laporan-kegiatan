@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Buat Laporan Kegiatan</title>
-  <link rel="stylesheet" href="styles.css?v=3.1">
+  <title>Sistem Pembuatan Laporan Kegiatan</title>
+  <link rel="stylesheet" href="styles.css?v=4.0">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -28,9 +28,9 @@
   <section id="login-view" class="login-screen hidden">
     <div class="login-card">
       <div class="login-brand">
-        <div class="brand-badge">APLIKASI</div>
-        <h1>Laporan Kegiatan</h1>
-        <p>Silahkan Login</p>
+        <div class="brand-badge">UNIMA</div>
+        <h1>Sistem Laporan Kegiatan</h1>
+        <p>Pembuatan Laporan Kegiatan, Daftar Hadir &amp; Daftar Bayar</p>
       </div>
       <form id="login-form">
         <div class="form-group">
@@ -76,7 +76,7 @@
       <div class="sidebar-footer">
         <div class="user-box">
           <div class="user-name" id="sidebar-username">-</div>
-          <div class="user-unit" id="sidebar-unit">-</div>
+          <div class="user-unit hidden" id="sidebar-unit"></div>
           <div class="idle-chip">Auto-logout: <span id="idle-timer">20:00</span></div>
         </div>
         <button id="btn-logout" class="btn btn-danger btn-sm btn-block">Keluar</button>
@@ -97,10 +97,9 @@
         </div>
       </header>
 
-      <!-- ================= VIEW 1: BUAT LAPORAN (ALUR KELOMPOK -> KEGIATAN / IMPORT PDF) ================= -->
+      <!-- ================= VIEW 1: BUAT LAPORAN (KELOMPOK -> KEGIATAN / IMPORT PDF) ================= -->
       <section id="view-buat-laporan" class="view-section active">
 
-        <!-- STEPPER INDICATOR -->
         <div class="stepper-bar">
           <div class="step-pill active" id="step-pill-1">
             <span class="step-num">1</span>
@@ -140,19 +139,19 @@
 
               <div class="grid-2">
                 <div class="form-group">
-                  <label>Unit Kerja Pembuat <small class="muted">(Otomatis menurun ke seluruh laporan 1 kelompok)</small></label>
-                  <select id="grp-unit-kerja" required></select>
-                </div>
-                <div class="form-group">
                   <label>Judul SK / Nama Kelompok Tim *</label>
-                  <input type="text" id="grp-judul-sk" placeholder="Contoh: Pengelola ....." required>
+                  <input type="text" id="grp-judul-sk" placeholder="Contoh: Pengelola Aplikasi SIMAN UNIMA" required>
+                </div>
+                <div class="form-group admin-only hidden" id="grp-unit-group">
+                  <label>Unit Kerja Pembuat <small class="muted">(Opsional untuk Admin — menurun ke laporan 1 kelompok)</small></label>
+                  <select id="grp-unit-kerja"></select>
                 </div>
               </div>
 
               <div class="grid-3">
                 <div class="form-group">
                   <label>Nomor SK (Kelompok Laporan)</label>
-                  <input type="text" id="grp-nomor-sk" placeholder="Contoh: 1/UN41/TU/TU...../2026">
+                  <input type="text" id="grp-nomor-sk" placeholder="Contoh: 11/UN41/HK/HK.07.01/2026">
                 </div>
                 <div class="form-group">
                   <label>Tanggal SK</label>
@@ -253,9 +252,8 @@
 
         <!-- ===== TAHAP 2: WORKSPACE KEGIATAN DI DALAM KELOMPOK AKTIF ===== -->
         <div id="stage-activity-wrapper" class="hidden">
-          <!-- Banner Kelompok Aktif -->
           <div class="active-group-banner card-3d">
-            <div>
+            <div style="flex:1 1 300px;min-width:0;">
               <div class="banner-tag">KELOMPOK AKTIF</div>
               <h3 id="active-grp-title">-</h3>
               <div class="banner-meta" id="active-grp-meta">-</div>
@@ -274,7 +272,7 @@
             </div>
             <div class="upload-zone upload-zone-smart">
               <input type="file" id="input-pdf-auto-import" accept=".pdf,application/pdf">
-              <p>Pilih file <b>PDF</b> berformat Bab I–IV (termasuk multi-laporan dalam satu PDF). Sistem otomatis membaca judul, Latar Belakang, Dasar, Tujuan, Manfaat, Sasaran, Waktu/Tempat, Diagram Alur, Kegiatan, Konseptual, Hasil, Kesimpulan &amp; Rekomendasi, serta mewarisi Unit Kerja, SK, PPK, Bendahara &amp; Peserta dari kelompok aktif.</p>
+              <p>Pilih file <b>PDF</b> berformat Bab I–IV (termasuk multi-laporan dalam satu PDF). Sistem otomatis membaca judul, Latar Belakang, Dasar, Tujuan, Manfaat, Sasaran, Waktu/Tempat, Diagram Alur, Kegiatan, Konseptual, Hasil, Kesimpulan &amp; Rekomendasi, serta mewarisi data SK, PPK, Bendahara &amp; Peserta dari kelompok aktif.</p>
             </div>
             <div id="pdf-import-preview" class="hidden">
               <div class="import-preview-bar">
@@ -304,7 +302,7 @@
           <div class="editor-toolbar">
             <div class="editor-status">
               <span id="edit-mode-badge" class="badge badge-blue">Kegiatan Baru</span>
-              <small class="muted">Unit Kerja &amp; SK otomatis mengikuti Kelompok. Saat cetak, <b>Waktu &amp; Tempat</b> wajib diisi.</small>
+              <small class="muted">SK otomatis mengikuti Kelompok. Saat cetak, <b>Waktu &amp; Tempat</b> wajib diisi.</small>
             </div>
             <div class="toolbar-btns">
               <button type="button" class="btn btn-outline" id="btn-reset-form">+ Kegiatan Baru</button>
@@ -320,14 +318,14 @@
             <div class="card card-3d">
               <div class="card-header">
                 <h3>1. Judul Laporan &amp; Identitas Kelompok</h3>
-                <span class="chip">Unit Kerja otomatis mengikuti Kelompok Laporan</span>
+                <span class="chip">Otomatis mengikuti Kelompok Laporan</span>
               </div>
               <div class="grid-2">
                 <div class="form-group">
                   <label>Judul Laporan <small class="muted">(Tercetak di Cover)</small></label>
                   <input type="text" id="rep-judul-laporan" placeholder="Contoh: Pengisian Dokumentasi BMN Bulan Juli (54 NUP)">
                 </div>
-                <div class="form-group">
+                <div class="form-group admin-only hidden" id="rep-unit-group">
                   <label>Unit Kerja Pembuat <small class="muted">(Otomatis dari Kelompok — tidak tercetak)</small></label>
                   <input type="text" id="rep-unit-kerja" readonly style="background:#f1f5f9;">
                 </div>
@@ -506,7 +504,7 @@
               <div id="lampiran-preview-list" class="media-grid"></div>
             </div>
 
-            <!-- 8. PESERTA & HONORARIUM PER KEGIATAN (DEFAULT DARI KELOMPOK, BISA DIHILANGKAN/DIUBAH) -->
+            <!-- 8. PESERTA & HONORARIUM PER KEGIATAN -->
             <div class="card card-3d">
               <div class="card-header">
                 <h3>8. Peserta &amp; Honorarium Khusus Kegiatan Ini</h3>
@@ -574,47 +572,82 @@
         </div>
       </section>
 
-      <!-- ================= VIEW 2: DAFTAR LAPORAN ================= -->
+      <!-- ================= VIEW 2: DAFTAR LAPORAN (KELOMPOK -> DETAIL KEGIATAN) ================= -->
       <section id="view-daftar-laporan" class="view-section">
+        <!-- Panel Cetak Daftar Bayar Per Kelompok (Custom Wrap Dropdown Anti-Overflow) -->
         <div class="card card-3d group-pay-card">
           <div class="card-header">
-            <h3>💰 Cetak Daftar Bayar Per Kelompok Kegiatan (Berdasarkan Kelompok SK)</h3>
+            <h3>💰 Cetak Daftar Bayar Per Kelompok Kegiatan</h3>
             <span class="chip">Jumlah kegiatan dihitung otomatis dari berapa kali nama peserta muncul per laporan</span>
           </div>
           <div class="group-pay-controls">
-            <select id="select-kelompok-bayar">
-              <option value="">-- Pilih Kelompok SK --</option>
-            </select>
+            <input type="hidden" id="select-kelompok-bayar" value="">
+            <div class="custom-select-wrap" id="custom-group-picker">
+              <button type="button" class="custom-select-trigger" id="custom-group-trigger">
+                <span id="custom-group-label">-- Pilih Kelompok SK --</span>
+                <span class="custom-select-arrow">▾</span>
+              </button>
+              <div class="custom-select-menu hidden" id="custom-group-menu"></div>
+            </div>
             <button type="button" class="btn btn-success" id="btn-group-pay-excel">📊 Cetak Excel Kelompok</button>
             <button type="button" class="btn btn-danger" id="btn-group-pay-pdf">📄 Cetak PDF Kelompok</button>
           </div>
         </div>
 
-        <div class="card card-3d">
+        <!-- TAMPILAN 2A: DAFTAR KELOMPOK KEGIATAN + TOTAL KOTOR & BERSIH -->
+        <div id="reports-groups-view" class="card card-3d">
           <div class="card-header">
-            <h3>📚 Daftar Laporan Tersimpan</h3>
+            <h3>📁 Daftar Kelompok Kegiatan</h3>
             <div class="inline-controls">
-              <input type="text" id="search-reports" placeholder="Cari judul, unit kerja, atau SK...">
+              <input type="text" id="search-groups-list" placeholder="Cari kelompok SK, nomor SK, atau unit..." style="min-width:220px;">
               <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-reports">↻ Refresh</button>
             </div>
           </div>
-          <div class="table-responsive">
-            <table class="data-table" id="reports-table">
-              <thead>
-                <tr>
-                  <th style="width:42px">No</th>
-                  <th>Judul Laporan &amp; Unit Kerja</th>
-                  <th>Kelompok SK</th>
-                  <th>Pembuat</th>
-                  <th>Cetak Laporan</th>
-                  <th>Daftar Hadir &amp; Bayar</th>
-                  <th>Aksi</th>
-                </tr>
-              </thead>
-              <tbody id="reports-tbody">
-                <tr><td colspan="7" class="center muted">Memuat data laporan...</td></tr>
-              </tbody>
-            </table>
+          <div id="reports-groups-grid" class="report-groups-grid">
+            <div class="center muted" style="grid-column:1/-1;padding:20px;">Memuat daftar kelompok kegiatan...</div>
+          </div>
+        </div>
+
+        <!-- TAMPILAN 2B: DETAIL KEGIATAN DI DALAM KELOMPOK TERPILIH -->
+        <div id="reports-items-view" class="hidden">
+          <div class="group-detail-banner card-3d">
+            <div class="gdb-info">
+              <div class="banner-tag">DETAIL KELOMPOK KEGIATAN</div>
+              <h3 id="detail-grp-title">-</h3>
+              <div class="banner-meta" id="detail-grp-meta">-</div>
+              <div class="gdb-totals" id="detail-grp-totals"></div>
+            </div>
+            <div class="gdb-actions">
+              <button type="button" class="btn btn-success btn-sm" id="btn-detail-pay-excel">📊 Bayar Kelompok (XLS)</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-detail-pay-pdf">📄 Bayar Kelompok (PDF)</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-back-report-groups">⬅ Kembali ke Kelompok</button>
+            </div>
+          </div>
+
+          <div class="card card-3d">
+            <div class="card-header">
+              <h3>📚 Daftar Kegiatan dalam Kelompok Ini <small class="muted">(Urut tanggal pelaksanaan paling awal)</small></h3>
+              <div class="inline-controls">
+                <input type="text" id="search-reports" placeholder="Cari judul kegiatan..." style="min-width:210px;">
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table" id="reports-table">
+                <thead>
+                  <tr>
+                    <th style="width:42px">No</th>
+                    <th>Judul Kegiatan &amp; Tanggal Pelaksanaan</th>
+                    <th>Pembuat</th>
+                    <th>Cetak Laporan</th>
+                    <th>Daftar Hadir &amp; Bayar</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="reports-tbody">
+                  <tr><td colspan="6" class="center muted">Memuat data kegiatan...</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </section>
@@ -639,28 +672,28 @@
                 <input type="text" id="new-u-nama" required placeholder="Nama lengkap pengguna">
               </div>
               <div class="form-group">
-                <label>Unit Kerja <small class="muted">(Menentukan isolasi akses laporan antar unit)</small></label>
-                <select id="new-u-unit" required></select>
-              </div>
-              <div class="form-group">
                 <label>Role</label>
-                <select id="new-u-role">
+                <select id="new-u-role" onchange="toggleAddUserUnitField()">
                   <option value="user">User</option>
                   <option value="admin">Admin</option>
                 </select>
+              </div>
+              <div class="form-group" id="new-u-unit-group">
+                <label>Unit Kerja <small class="muted">(Wajib untuk akun User)</small></label>
+                <select id="new-u-unit" required></select>
               </div>
               <button type="submit" class="btn btn-primary">Simpan Akun</button>
             </form>
           </div>
 
           <!-- Kelola Daftar Unit Kerja + Logo Cover -->
-          <div style="display:flex;flex-direction:column;gap:18px;">
+          <div style="display:flex;flex-direction:column;gap:18px;min-width:0;">
             <div class="card card-3d" style="margin-bottom:0;">
               <div class="card-header"><h3>🏢 Kelola Daftar Unit Kerja</h3></div>
               <form id="form-add-unit" class="input-with-btn" style="margin-bottom:12px;" onsubmit="submitAddUnit(event); return false;">
-  <input type="text" id="new-unit-name" placeholder="Nama Unit Kerja baru (mis: Fakultas Teknik)" required>
-  <button type="button" class="btn btn-secondary btn-sm" onclick="submitAddUnit(event)">+ Tambah</button>
-</form>
+                <input type="text" id="new-unit-name" placeholder="Nama Unit Kerja baru (mis: Fakultas Teknik)" required>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="submitAddUnit(event)">+ Tambah</button>
+              </form>
               <div id="units-list-box" class="units-list-box"></div>
             </div>
 
@@ -722,6 +755,6 @@
     </main>
   </div>
 
-  <script src="app.js?v=3.1" defer></script>
+  <script src="app.js?v=4.0" defer></script>
 </body>
 </html>
