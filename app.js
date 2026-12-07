@@ -23,6 +23,7 @@ const STATE = {
   coverLogoDataUrl: '',
   unitsCache: [],
   usersCache: [],
+  logsCache: [],
   groupsCache: [],
   reportsCache: [],
   activeGroup: null,
@@ -192,6 +193,26 @@ function formatTanggalIndo(dateVal, withDay = true) {
 
 function formatRupiah(n) {
   return Number(n || 0).toLocaleString('id-ID');
+}
+
+function formatDateTimeIndo(isoStr) {
+  if (!isoStr) return '-';
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return formatTanggalIndo(isoStr, false) || String(isoStr);
+  const tgl = `${d.getDate()} ${BULAN_ID[d.getMonth()]} ${d.getFullYear()}`;
+  const jam = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${tgl}, ${jam}`;
+}
+
+function logClientActivity(logAction, targetType, targetId, targetName, details) {
+  if (!STATE.token) return;
+  apiCall('logActivity', {
+    logAction,
+    targetType,
+    targetId: String(targetId || ''),
+    targetName: String(targetName || ''),
+    details: String(details || '')
+  }, true).catch(() => {});
 }
 
 function toRoman(num) {
@@ -375,6 +396,12 @@ async function applyRouteFromHash() {
 
   if (root === 'kelola-akun') {
     if (STATE.user.role === 'admin') switchView('admin-users', { replaceRoute: true });
+    else switchView('buat-laporan', { replaceRoute: true });
+    return;
+  }
+
+   if (root === 'log-aktivitas') {
+    if (STATE.user.role === 'admin') switchView('admin-logs', { replaceRoute: true });
     else switchView('buat-laporan', { replaceRoute: true });
     return;
   }
@@ -602,6 +629,7 @@ function switchView(viewName, opts = {}) {
     'buat-laporan': STATE.activeGroup ? 'Kegiatan — ' + (STATE.activeGroup.judulSk || STATE.activeGroup.nomorSk) : 'Buat Laporan Kegiatan',
     'daftar-laporan': 'Daftar Kelompok & Laporan Kegiatan',
     'admin-users': 'Kelola Akun & Unit Kerja (Admin)',
+    'admin-logs': 'Log Aktivitas Sistem (Admin)',
     'ganti-password': 'Ganti Password Akun'
   };
   document.getElementById('page-title').textContent = titles[viewName] || 'Laporan Kegiatan';
@@ -616,10 +644,13 @@ function switchView(viewName, opts = {}) {
     renderDaftarLaporanView();
     loadGroupsList(true);
     loadReportsList(true);
-  } else if (viewName === 'admin-users' && STATE.user && STATE.user.role === 'admin') {
+ } else if (viewName === 'admin-users' && STATE.user && STATE.user.role === 'admin') {
     if (!skipRoute) setPageMeta('Kelola Akun & Unit', '#/kelola-akun', replaceRoute);
     loadUnitsList(true);
     loadUsersList(true);
+  } else if (viewName === 'admin-logs' && STATE.user && STATE.user.role === 'admin') {
+    if (!skipRoute) setPageMeta('Log Aktivitas', '#/log-aktivitas', replaceRoute);
+    loadActivityLogs(false);
   } else if (viewName === 'ganti-password') {
     if (!skipRoute) setPageMeta('Ganti Password', '#/ganti-password', replaceRoute);
   } else if (viewName === 'buat-laporan' && !skipRoute) {
@@ -2682,7 +2713,7 @@ function renderReportsTable(sourceList = null) {
 
   const q = (document.getElementById('search-reports')?.value || '').toLowerCase();
   const filtered = list.filter(r =>
-    (`${r.judulLaporan} ${r.lokasi || ''} ${r.createdBy}`).toLowerCase().includes(q)
+    (`${r.judulLaporan} ${r.lokasi || ''} ${r.createdBy} ${r.createdByName || ''} ${r.updatedByName || ''}`).toLowerCase().includes(q)
   );
   if (!filtered.length) {
     tbody.innerHTML = '<tr><td colspan="7" class="center muted">Belum ada kegiatan di dalam kelompok ini.</td></tr>';
@@ -2701,6 +2732,10 @@ function renderReportsTable(sourceList = null) {
 
     const canEdit = r.canEdit !== false;
     const isChecked = canEdit && STATE.selectedReportIds.has(r.id);
+    const creatorFullName = r.createdByName || r.createdBy || '-';
+    const editorHtml = r.updatedByName
+      ? `<div class="edit-meta-note">(diedit oleh ${escapeHtml(r.updatedByName)} tanggal : ${escapeHtml(formatDateTimeIndo(r.editedAt || r.updatedAt))})</div>`
+      : '';
 
     const tr = document.createElement('tr');
     if (isChecked) tr.classList.add('row-selected');
@@ -2713,7 +2748,10 @@ function renderReportsTable(sourceList = null) {
         <b>${escapeHtml(r.judulLaporan)}</b>${shareBadge}<br>
         <small class="muted">📅 ${escapeHtml(tglLabel)}${r.lokasi ? ' • 📍 ' + escapeHtml(r.lokasi) : ''}</small>
       </td>
-      <td><small>${escapeHtml(r.createdBy)}</small></td>
+      <td>
+        <div class="creator-name">${escapeHtml(creatorFullName)}</div>
+        ${editorHtml}
+      </td>
       <td>
         <div class="action-stack">
           <button type="button" class="btn btn-xs btn-primary" onclick="exportReportById('${r.id}','word')">Word</button>
@@ -3246,9 +3284,10 @@ async function saveGroupParticipantsMatrix() {
   setLoading(true, `Menyimpan keterlibatan peserta pada ${updates.length} kegiatan...`);
   try {
     const res = await apiCall('updateGroupParticipantsMatrix', {
-      groupId: m.groupId,
-      updates
-    });
+  groupId: m.groupId,
+  groupTitle: m.judulSk,
+  updates
+});
     closeGroupParticipantsModal();
     showToast(res.message || `Daftar peserta berhasil disimpan ke ${updates.length} kegiatan.`, 'success');
     await Promise.all([loadGroupsList(true), loadReportsList(true)]);
@@ -3377,7 +3416,8 @@ window.exportReportById = async function (id, format) {
     if (format === 'pdf') await generateReportPDF(report, skList, lampList, diagPng);
     else if (format === 'word') await generateReportDOCX(report, skList, lampList, diagPng);
     else if (format === 'excel') await generateReportExcel(report);
-    showToast(`Laporan berhasil diekspor ke ${format.toUpperCase()}.`, 'success');
+    logClientActivity('CETAK_LAPORAN', 'LAPORAN', id, report.judulLaporan || id, `Ekspor laporan ke ${format.toUpperCase()}`);
+showToast(`Laporan berhasil diekspor ke ${format.toUpperCase()}.`, 'success');
   } catch (err) {
     showToast('Gagal mengekspor laporan: ' + err.message, 'error');
   } finally {
@@ -3871,7 +3911,8 @@ window.exportAttendanceById = async function (id, format) {
     const days = extractUniqueActivityDays(report.waktuTempat);
     if (format === 'pdf') generateAttendancePDF(report, days, peserta);
     else await generateAttendanceExcel(report, days, peserta);
-    showToast(`Daftar Hadir (${days.length} hari) berhasil dicetak ke ${format.toUpperCase()}.`, 'success');
+    logClientActivity('CETAK_DAFTAR_HADIR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Hadir (${days.length} hari) format ${format.toUpperCase()}`);
+showToast(`Daftar Hadir (${days.length} hari) berhasil dicetak ke ${format.toUpperCase()}.`, 'success');
   } catch (e) {
     showToast('Gagal mencetak Daftar Hadir: ' + e.message, 'error');
   } finally {
@@ -4058,7 +4099,8 @@ window.exportPayrollSingleById = async function (id, format) {
     };
     if (format === 'pdf') generatePayrollPDF(meta, rows);
     else await generatePayrollExcel(meta, rows);
-    showToast(`Daftar Bayar Per Kegiatan berhasil dicetak (${format.toUpperCase()}).`, 'success');
+    logClientActivity('CETAK_DAFTAR_BAYAR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Bayar Per Kegiatan format ${format.toUpperCase()}`);
+showToast(`Daftar Bayar Per Kegiatan berhasil dicetak (${format.toUpperCase()}).`, 'success');
   } catch (e) {
     showToast('Gagal mencetak Daftar Bayar: ' + e.message, 'error');
   } finally {
@@ -4091,7 +4133,8 @@ window.exportPayrollGroupDirect = async function (groupId, nomorSk, judulSk, for
     };
     if (format === 'pdf') generatePayrollPDF(meta, rows);
     else await generatePayrollExcel(meta, rows);
-    showToast(`Daftar Bayar Kelompok (${reports.length} kegiatan) berhasil dicetak.`, 'success');
+    logClientActivity('CETAK_DAFTAR_BAYAR_KELOMPOK', 'KELOMPOK', groupId || nomorSk, meta.judulTim, `Cetak Daftar Bayar Kelompok (${reports.length} kegiatan) format ${format.toUpperCase()}`);
+showToast(`Daftar Bayar Kelompok (${reports.length} kegiatan) berhasil dicetak.`, 'success');
   } catch (e) {
     showToast('Gagal mencetak Daftar Bayar Kelompok: ' + e.message, 'error');
   } finally {
@@ -4376,6 +4419,192 @@ window.adminToggleUser = async function (username) {
   } catch (e) {} finally { setLoading(false); }
 };
 
+// ==================== ADMIN LOG AKTIVITAS ====================
+const LOG_ACTION_META = {
+  LOGIN: { label: 'Login', badge: 'badge-green', cat: 'AUTH' },
+  LOGOUT: { label: 'Logout', badge: 'badge-warn', cat: 'AUTH' },
+  GANTI_PASSWORD: { label: 'Ganti Password', badge: 'badge-warn', cat: 'AUTH' },
+  BUAT_KELOMPOK: { label: 'Buat Kelompok', badge: 'badge-green', cat: 'KELOMPOK' },
+  EDIT_KELOMPOK: { label: 'Edit Kelompok', badge: 'badge-blue', cat: 'KELOMPOK' },
+  HAPUS_KELOMPOK: { label: 'Hapus Kelompok', badge: 'badge-red', cat: 'KELOMPOK' },
+  EDIT_PESERTA_MATRIKS: { label: 'Edit Peserta Kelompok', badge: 'badge-blue', cat: 'KELOMPOK' },
+  BUAT_LAPORAN: { label: 'Buat Laporan', badge: 'badge-green', cat: 'LAPORAN' },
+  EDIT_LAPORAN: { label: 'Edit Laporan', badge: 'badge-blue', cat: 'LAPORAN' },
+  IMPORT_PDF: { label: 'Import PDF Batch', badge: 'badge-green', cat: 'LAPORAN' },
+  HAPUS_LAPORAN: { label: 'Hapus Laporan', badge: 'badge-red', cat: 'LAPORAN' },
+  HAPUS_LAPORAN_MASSAL: { label: 'Hapus Massal', badge: 'badge-red', cat: 'LAPORAN' },
+  PINDAH_KELOMPOK: { label: 'Pindah Kelompok', badge: 'badge-warn', cat: 'LAPORAN' },
+  CETAK_LAPORAN: { label: 'Cetak Laporan', badge: 'badge-purple', cat: 'CETAK' },
+  CETAK_DAFTAR_HADIR: { label: 'Cetak Daftar Hadir', badge: 'badge-purple', cat: 'CETAK' },
+  CETAK_DAFTAR_BAYAR: { label: 'Cetak Daftar Bayar', badge: 'badge-purple', cat: 'CETAK' },
+  CETAK_DAFTAR_BAYAR_KELOMPOK: { label: 'Bayar Kelompok', badge: 'badge-purple', cat: 'CETAK' },
+  TAMBAH_UNIT: { label: 'Tambah Unit', badge: 'badge-green', cat: 'ADMIN' },
+  HAPUS_UNIT: { label: 'Hapus Unit', badge: 'badge-red', cat: 'ADMIN' },
+  TAMBAH_USER: { label: 'Tambah Akun', badge: 'badge-green', cat: 'ADMIN' },
+  RESET_PASSWORD: { label: 'Reset Password', badge: 'badge-warn', cat: 'ADMIN' },
+  UBAH_STATUS_USER: { label: 'Ubah Status Akun', badge: 'badge-warn', cat: 'ADMIN' },
+  UBAH_LOGO: { label: 'Ubah Logo Cover', badge: 'badge-blue', cat: 'ADMIN' },
+  BERSIHKAN_LOG: { label: 'Bersihkan Log', badge: 'badge-red', cat: 'ADMIN' }
+};
+
+function getLogActionInfo(actionCode) {
+  return LOG_ACTION_META[actionCode] || { label: actionCode || '-', badge: 'badge-blue', cat: 'ADMIN' };
+}
+
+async function loadActivityLogs(silent = false) {
+  if (!STATE.user || STATE.user.role !== 'admin') return;
+  if (!silent) setLoading(true, 'Memuat log aktivitas...');
+  try {
+    const res = await apiCall('getActivityLogs', { limit: 500 }, silent);
+    STATE.logsCache = res.logs || [];
+    populateLogUserFilter();
+    renderActivityLogs();
+  } catch (e) {} finally {
+    if (!silent) setLoading(false);
+  }
+}
+
+function populateLogUserFilter() {
+  const sel = document.getElementById('filter-log-user');
+  if (!sel) return;
+  const prev = sel.value;
+  const userMap = new Map();
+  (STATE.logsCache || []).forEach(l => {
+    const key = normKey(l.username);
+    if (key && !userMap.has(key)) {
+      userMap.set(key, l.namaLengkap || l.username);
+    }
+  });
+  const sorted = Array.from(userMap.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  sel.innerHTML = '<option value="">Semua Pengguna</option>' +
+    sorted.map(([u, nm]) => `<option value="${escapeHtml(u)}">${escapeHtml(nm)} (${escapeHtml(u)})</option>`).join('');
+  if (prev && userMap.has(prev)) sel.value = prev;
+}
+
+function getFilteredActivityLogs() {
+  const q = (document.getElementById('search-logs')?.value || '').toLowerCase();
+  const cat = document.getElementById('filter-log-category')?.value || '';
+  const usr = normKey(document.getElementById('filter-log-user')?.value || '');
+
+  return (STATE.logsCache || []).filter(l => {
+    const meta = getLogActionInfo(l.action);
+    if (cat && meta.cat !== cat) return false;
+    if (usr && normKey(l.username) !== usr) return false;
+    if (q) {
+      const hay = `${l.namaLengkap} ${l.username} ${l.unitKerja} ${l.action} ${meta.label} ${l.targetType} ${l.targetName} ${l.details}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderActivityLogs() {
+  const tbody = document.getElementById('logs-tbody');
+  const countEl = document.getElementById('logs-count-info');
+  if (!tbody) return;
+
+  const filtered = getFilteredActivityLogs();
+  if (countEl) {
+    countEl.textContent = `Menampilkan ${filtered.length} dari ${STATE.logsCache.length} aktivitas terakhir`;
+  }
+
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="center muted">Tidak ada log aktivitas yang sesuai filter.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = '';
+  filtered.forEach((l, idx) => {
+    const meta = getLogActionInfo(l.action);
+    const subUser = [l.username ? `@${l.username}` : '', l.unitKerja].filter(Boolean).join(' • ');
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="center">${idx + 1}</td>
+      <td><small>${escapeHtml(formatDateTimeIndo(l.timestamp))}</small></td>
+      <td>
+        <b>${escapeHtml(l.namaLengkap || l.username || '-')}</b><br>
+        <small class="muted">${escapeHtml(subUser || (l.role === 'admin' ? 'Administrator' : '-'))}</small>
+      </td>
+      <td><span class="badge ${meta.badge}">${escapeHtml(meta.label)}</span></td>
+      <td>
+        <div><b>${escapeHtml(l.targetName || '-')}</b></div>
+        ${l.targetType ? `<small class="muted">${escapeHtml(l.targetType)}</small>` : ''}
+      </td>
+      <td><small>${escapeHtml(l.details || '-')}</small></td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+async function exportActivityLogsExcel() {
+  if (!window.ExcelJS) return showToast('Library Excel belum termuat.', 'error');
+  const rows = getFilteredActivityLogs();
+  if (!rows.length) return showToast('Tidak ada data log untuk diekspor.', 'warn');
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Log Aktivitas');
+  ws.columns = [
+    { header: 'No', width: 6 },
+    { header: 'Waktu', width: 22 },
+    { header: 'Nama Lengkap', width: 26 },
+    { header: 'Username', width: 16 },
+    { header: 'Unit Kerja', width: 24 },
+    { header: 'Aktivitas', width: 22 },
+    { header: 'Kategori Objek', width: 14 },
+    { header: 'Nama Objek / Target', width: 34 },
+    { header: 'Keterangan', width: 40 }
+  ];
+
+  const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+  const head = ws.getRow(1);
+  head.height = 24;
+  head.eachCell(c => {
+    c.font = { bold: true };
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    c.border = thin;
+  });
+
+  rows.forEach((l, idx) => {
+    const meta = getLogActionInfo(l.action);
+    const r = ws.addRow([
+      idx + 1,
+      formatDateTimeIndo(l.timestamp),
+      l.namaLengkap || l.username,
+      l.username,
+      l.unitKerja || (l.role === 'admin' ? 'Admin' : '-'),
+      meta.label,
+      l.targetType || '-',
+      l.targetName || '-',
+      l.details || '-'
+    ]);
+    r.eachCell((c, ci) => {
+      c.border = thin;
+      c.alignment = { vertical: 'middle', wrapText: true, horizontal: ci === 1 ? 'center' : 'left' };
+    });
+  });
+
+  const buf = await wb.xlsx.writeBuffer();
+  const stamp = normalizeIsoDate(new Date()) || 'log';
+  downloadBlob(
+    new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    `Log_Aktivitas_${stamp}.xlsx`
+  );
+  showToast(`Berhasil mengekspor ${rows.length} baris log aktivitas ke Excel.`, 'success');
+}
+
+async function clearActivityLogsAdmin() {
+  if (!confirm('Yakin ingin menghapus seluruh riwayat log aktivitas? Tindakan ini tidak dapat dibatalkan.')) return;
+  setLoading(true, 'Membersihkan log aktivitas...');
+  try {
+    const res = await apiCall('clearActivityLogs', {});
+    showToast(res.message || 'Log aktivitas dibersihkan.', 'success');
+    await loadActivityLogs(true);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
+}
+
 // ==================== INITIALIZATION & EVENT BINDINGS ====================
 document.addEventListener('DOMContentLoaded', () => {
   // Login
@@ -4624,7 +4853,13 @@ document.addEventListener('DOMContentLoaded', () => {
     } catch (err) {} finally { setLoading(false); }
   });
 
-  document.getElementById('btn-refresh-users').addEventListener('click', () => loadUsersList(false));
+  // Admin: Log Aktivitas
+  document.getElementById('btn-refresh-logs').addEventListener('click', () => loadActivityLogs(false));
+  document.getElementById('btn-export-logs').addEventListener('click', exportActivityLogsExcel);
+  document.getElementById('btn-clear-logs').addEventListener('click', clearActivityLogsAdmin);
+  document.getElementById('search-logs').addEventListener('input', renderActivityLogs);
+  document.getElementById('filter-log-category').addEventListener('change', renderActivityLogs);
+  document.getElementById('filter-log-user').addEventListener('change', renderActivityLogs);
 
   document.getElementById('btn-upload-logo').addEventListener('click', async () => {
     const file = document.getElementById('input-admin-logo').files[0];
