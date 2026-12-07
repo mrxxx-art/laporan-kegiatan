@@ -3988,14 +3988,13 @@ function generateAttendancePDF(report, days, peserta) {
       styles: { font: 'helvetica', fontSize: 9.8, cellPadding: 3.2, minCellHeight: 10.5, textColor: 20, lineColor: 60, lineWidth: 0.25 },
       headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold' },
       columnStyles: {
-     0: { cellWidth: 14, halign: 'center' },
-     1: { cellWidth: 96 },
-     2: { cellWidth: 35, halign: 'left' },
-     3: { cellWidth: 35, halign: 'left' }
-   },
-   margin: { top: 15, left: mL, right: mL, bottom: 14 }
- });
-});
+        0: { cellWidth: 14, halign: 'center' },
+        1: { cellWidth: 96 },
+        2: { cellWidth: 35, halign: 'left' },
+        3: { cellWidth: 35, halign: 'left' }
+      },
+      margin: { top: 15, left: mL, right: mL, bottom: 14 }
+    });
   });
 
   const safeTitle = (report.judulLaporan || 'Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 50);
