@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=4.1">
+  <link rel="stylesheet" href="styles.css?v=4.2">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -71,6 +71,9 @@
         </button>
         <button class="nav-item admin-only hidden" data-view="admin-users">
           <span>👥</span> Kelola Akun &amp; Unit
+        </button>
+        <button class="nav-item admin-only hidden" data-view="admin-logs">
+          <span>📜</span> Log Aktivitas
         </button>
         <button class="nav-item" data-view="ganti-password">
           <span>🔑</span> Ganti Password
@@ -758,6 +761,56 @@
         </div>
       </section>
 
+      <!-- ================= VIEW 3B: ADMIN LOG AKTIVITAS ================= -->
+      <section id="view-admin-logs" class="view-section">
+        <div class="card card-3d">
+          <div class="card-header">
+            <h3>📜 Log Aktivitas Pengguna &amp; Sistem</h3>
+            <div class="inline-controls">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-logs">↻ Refresh</button>
+              <button type="button" class="btn btn-success btn-sm" id="btn-export-logs">📊 Export Excel</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-clear-logs">🗑️ Bersihkan Log</button>
+            </div>
+          </div>
+
+          <div class="log-filter-bar">
+            <input type="text" id="search-logs" placeholder="Cari nama, username, aktivitas, judul laporan/kelompok...">
+            <select id="filter-log-category">
+              <option value="">Semua Kategori</option>
+              <option value="AUTH">Login / Logout / Password</option>
+              <option value="KELOMPOK">Kelompok Laporan</option>
+              <option value="LAPORAN">Laporan &amp; Kegiatan</option>
+              <option value="CETAK">Cetak / Ekspor Dokumen</option>
+              <option value="ADMIN">Akun, Unit &amp; Sistem</option>
+            </select>
+            <select id="filter-log-user">
+              <option value="">Semua Pengguna</option>
+            </select>
+          </div>
+
+          <div class="log-meta-bar">
+            <span class="muted" id="logs-count-info">Memuat log aktivitas...</span>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="logs-table">
+              <thead>
+                <tr>
+                  <th style="width:42px" class="center">No</th>
+                  <th style="width:155px">Waktu</th>
+                  <th style="width:200px">Pengguna</th>
+                  <th style="width:155px">Aktivitas</th>
+                  <th>Objek / Target</th>
+                  <th>Keterangan</th>
+                </tr>
+              </thead>
+              <tbody id="logs-tbody">
+                <tr><td colspan="6" class="center muted">Memuat log aktivitas...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
       <!-- ================= VIEW 4: GANTI PASSWORD ================= -->
       <section id="view-ganti-password" class="view-section">
         <div class="card card-3d" style="max-width:480px;">
@@ -834,6 +887,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.6" defer></script>
+  <script src="app.js?v=4.7" defer></script>
 </body>
 </html>
