@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=4.0">
+  <link rel="stylesheet" href="styles.css?v=4.1">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -208,7 +208,12 @@
               <div class="sub-block">
                 <div class="sub-header">
                   <label>Daftar Peserta Default Kelompok (Daftar Hadir &amp; Daftar Bayar)</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addGroupPesertaRow()">+ Tambah Peserta</button>
+                  <div class="inline-controls">
+                    <button type="button" class="btn btn-sm btn-outline" id="btn-dl-peserta-template">📥 Template Excel</button>
+                    <label class="btn btn-sm btn-success" for="input-grp-peserta-excel" style="margin:0;cursor:pointer;">📊 Upload Excel (.xlsx)</label>
+                    <input type="file" id="input-grp-peserta-excel" accept=".xlsx" class="hidden">
+                    <button type="button" class="btn btn-sm btn-secondary" onclick="addGroupPesertaRow()">+ Tambah Peserta</button>
+                  </div>
                 </div>
                 <div class="table-responsive">
                   <table class="data-table compact-table">
@@ -623,6 +628,7 @@
             </div>
             <div class="gdb-actions">
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-edit-group">✏️ Edit Kelompok</button>
+              <button type="button" class="btn btn-warn btn-sm hidden" id="btn-detail-edit-peserta">👥 Edit Peserta Kegiatan</button>
               <button type="button" class="btn btn-success btn-sm" id="btn-detail-pay-excel">📊 Bayar Kelompok (XLS)</button>
               <button type="button" class="btn btn-danger btn-sm" id="btn-detail-pay-pdf">📄 Bayar Kelompok (PDF)</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-back-report-groups">⬅ Kembali ke Kelompok</button>
@@ -776,29 +782,58 @@
     </main>
   </div>
 
-  <!-- MODAL PINDAH KELOMPOK KEGIATAN -->
-  <div id="modal-move-group" class="overlay hidden">
-    <div class="modal-card card-3d">
-      <div class="card-header">
-        <h3>📦 Pindah Kelompok Kegiatan</h3>
-        <button type="button" class="btn-xs btn-del" id="btn-close-move-modal">✕</button>
-      </div>
-      <p class="muted" id="move-modal-subtitle" style="margin-bottom:10px;"></p>
-      <div class="move-info-note">
-        ℹ️ <b>Catatan:</b> Hanya data kelompok (Unit Kerja, Nomor/Tanggal/Judul SK, File SK, Nominal Default, PPK, Bendahara, dan Daftar Peserta) yang akan menyesuaikan kelompok tujuan. Isi kegiatan (Judul Laporan, Bab I–IV, Waktu/Tempat, Diagram, Lampiran) <b>tidak berubah</b>.
-      </div>
-      <div class="form-group" style="margin-top:12px;">
-        <label>Pilih Kelompok Tujuan:</label>
-        <input type="text" id="search-move-target" placeholder="Cari judul atau nomor SK kelompok tujuan..." style="margin-bottom:8px;">
-        <div id="move-target-list" class="move-target-list"></div>
-      </div>
-      <div class="form-footer-bar" style="gap:8px;margin-top:14px;">
+  <div class="form-footer-bar" style="gap:8px;margin-top:14px;">
         <button type="button" class="btn btn-outline" id="btn-cancel-move-modal">Batal</button>
         <button type="button" class="btn btn-primary" id="btn-confirm-move-group">✅ Pindahkan Sekarang</button>
       </div>
     </div>
   </div>
 
-  <script src="app.js?v=4.5" defer></script>
+  <!-- MODAL EDIT PESERTA KEGIATAN PER KELOMPOK (MATRIKS CENTANG) -->
+  <div id="modal-group-participants" class="overlay hidden">
+    <div class="modal-card modal-card-wide card-3d">
+      <div class="card-header">
+        <div>
+          <h3>👥 Edit Peserta Tiap Kegiatan dalam Kelompok</h3>
+          <small class="muted" id="peserta-modal-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-peserta-modal">✕</button>
+      </div>
+
+      <div class="matrix-toolbar">
+        <button type="button" class="btn btn-sm btn-primary" id="btn-matrix-reload-group">🔄 Muat Ulang Daftar Peserta Kelompok (Centang Semua)</button>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-xs btn-outline" id="btn-matrix-check-all">☑️ Centang Semua</button>
+          <button type="button" class="btn btn-xs btn-outline" id="btn-matrix-uncheck-all">☐ Kosongkan Semua</button>
+        </div>
+      </div>
+
+      <div class="move-info-note" style="margin-bottom:10px;">
+        ℹ️ <b>Cara Pakai:</b> Klik <b>Muat Ulang Daftar Peserta Kelompok</b> agar seluruh peserta terbaru di kelompok langsung tercentang pada semua kegiatan (1–N sesuai urutan tanggal), lalu <b>hapus centang (uncheck)</b> pada kegiatan di mana peserta tersebut tidak ikut terlibat.
+      </div>
+
+      <details class="matrix-legend" id="matrix-activities-legend">
+        <summary>📋 Lihat Keterangan Nomor Kegiatan (Urut Tanggal Pelaksanaan)</summary>
+        <ol id="matrix-legend-list"></ol>
+      </details>
+
+      <div class="matrix-table-wrap">
+        <table class="data-table matrix-table" id="matrix-peserta-table">
+          <thead id="matrix-peserta-thead"></thead>
+          <tbody id="matrix-peserta-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="form-footer-bar" style="justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
+        <span class="muted" id="matrix-summary-info" style="font-size:12.5px;font-weight:600;"></span>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-outline" id="btn-cancel-peserta-modal">Batal</button>
+          <button type="button" class="btn btn-success" id="btn-save-peserta-matrix">💾 Simpan Perubahan Peserta</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=4.6" defer></script>
 </body>
 </html>
