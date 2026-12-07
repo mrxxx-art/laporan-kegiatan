@@ -53,7 +53,6 @@ const GOLONGAN_OPTIONS = [
   'III/d', 'III/c', 'III/b', 'III/a',
   'II/d', 'II/c', 'II/b', 'II/a',
   'I/d', 'I/c', 'I/b', 'I/a',
-  'PPPK', 'Pegawai BLU'
 ];
 
 const GOLONGAN_PANGKAT_MAP = {
@@ -1171,7 +1170,7 @@ async function downloadGroupPesertaTemplate() {
   const samples = [
     [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'IV/a', sampleNominal],
     [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'III/c', sampleNominal],
-    [3, 'Contoh Nama Ketiga, S.E', 'Anggota', 'PPPK', sampleNominal]
+    [3, 'Contoh Nama Ketiga', 'Anggota', ' ', sampleNominal]
   ];
   samples.forEach(rowVals => {
     const r = ws.addRow(rowVals);
