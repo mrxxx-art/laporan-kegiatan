@@ -219,6 +219,41 @@ function formatRupiah(n) {
   return Number(n || 0).toLocaleString('id-ID');
 }
 
+function parseNumberFormatted(val) {
+  if (typeof val === 'number' && !isNaN(val)) return Math.round(val);
+  const digits = String(val ?? '').replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+}
+
+function formatNumberInputVal(val) {
+  if (val === null || val === undefined || val === '') return '';
+  const digits = String(val).replace(/[^\d]/g, '');
+  if (!digits) return '';
+  return Number(digits).toLocaleString('id-ID');
+}
+
+function bindRupiahInput(el) {
+  if (!el || el.dataset.rupiahBound) return;
+  el.dataset.rupiahBound = '1';
+  el.addEventListener('input', () => {
+    const raw = el.value;
+    const selStart = el.selectionStart || 0;
+    const digitsBeforeCursor = raw.slice(0, selStart).replace(/[^\d]/g, '').length;
+    const formatted = formatNumberInputVal(raw);
+    el.value = formatted;
+
+    if (document.activeElement === el) {
+      let pos = 0;
+      let digitCount = 0;
+      while (pos < formatted.length && digitCount < digitsBeforeCursor) {
+        if (/\d/.test(formatted[pos])) digitCount++;
+        pos++;
+      }
+      el.setSelectionRange(pos, pos);
+    }
+  });
+}
+
 function formatDateTimeIndo(isoStr) {
   if (!isoStr) return '-';
   const d = new Date(isoStr);
@@ -1029,7 +1064,7 @@ function resetGroupForm() {
 
 window.addGroupPesertaRow = function (p = {}) {
   const tbody = document.getElementById('grp-peserta-tbody');
-  const defaultNominal = document.getElementById('grp-nominal-default').value || '';
+  const defaultNominal = parseNumberFormatted(document.getElementById('grp-nominal-default').value) || '';
   appendPesertaRowToTbody(tbody, p, defaultNominal);
 };
 
@@ -1039,6 +1074,10 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
   const opts = GOLONGAN_OPTIONS.map(g => `<option value="${g}">`).join('');
   const initGol = String(p.golongan || '').trim();
   const initPangkat = initGol ? getPangkatByGolongan(initGol) : '';
+  const hasSatuan = p.satuan !== undefined && p.satuan !== '' && parseNumberFormatted(p.satuan) > 0;
+  const initSatuan = hasSatuan
+    ? formatNumberInputVal(p.satuan)
+    : (parseNumberFormatted(defaultNominal) > 0 ? formatNumberInputVal(defaultNominal) : '');
 
   tr.innerHTML = `
     <td class="p-no center"></td>
@@ -1049,13 +1088,15 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
       <datalist id="${dlId}">${opts}</datalist>
     </td>
     <td><input type="text" class="p-pangkat" placeholder="Otomatis dari Golongan" value="${escapeHtml(initPangkat)}" readonly tabindex="-1" style="background:#f1f5f9;color:#334155;cursor:not-allowed;"></td>
-    <td><input type="number" class="p-satuan" min="0" placeholder="Rp" value="${escapeHtml(p.satuan !== undefined && p.satuan !== '' ? p.satuan : defaultNominal)}"></td>
+    <td><input type="text" inputmode="numeric" class="p-satuan" placeholder="Rp" value="${escapeHtml(initSatuan)}"></td>
     <td class="p-tax center"><span class="badge badge-blue">0%</span></td>
     <td class="center"><button type="button" class="btn-del" style="padding:4px 7px;">✕</button></td>
   `;
 
   const golInp = tr.querySelector('.p-golongan');
   const pangkatInp = tr.querySelector('.p-pangkat');
+  const satuanInp = tr.querySelector('.p-satuan');
+  bindRupiahInput(satuanInp);
 
   const syncGolonganAndTax = () => {
     const golVal = golInp.value.trim();
@@ -1089,7 +1130,7 @@ function collectPesertaFromTbody(tbodyId) {
     const jabatan = tr.querySelector('.p-jabatan').value.trim();
     const pangkat = tr.querySelector('.p-pangkat').value.trim();
     const golongan = tr.querySelector('.p-golongan').value.trim();
-    const satuan = Number(tr.querySelector('.p-satuan').value || 0);
+    const satuan = parseNumberFormatted(tr.querySelector('.p-satuan').value);
     if (nama) peserta.push({ nama, jabatan, pangkat, golongan, satuan });
   });
   return peserta;
@@ -1153,8 +1194,7 @@ async function downloadGroupPesertaTemplate() {
     { header: 'No', width: 6 },
     { header: 'Nama Peserta', width: 34 },
     { header: 'Jabatan', width: 22 },
-    { header: 'Golongan', width: 15 },
-    { header: 'Satuan (Rp)', width: 16 }
+    { header: 'Golongan', width: 15 }
   ];
   const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
   const head = ws.getRow(1);
@@ -1166,18 +1206,16 @@ async function downloadGroupPesertaTemplate() {
     c.border = thin;
   });
 
-  const sampleNominal = Number(document.getElementById('grp-nominal-default')?.value || 300000);
   const samples = [
-    [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'IV/a', sampleNominal],
-    [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'III/c', sampleNominal],
-    [3, 'Contoh Nama Ketiga', 'Anggota', ' ', sampleNominal]
+    [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'IV/a'],
+    [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'III/c'],
+    [3, 'Contoh Nama Ketiga, S.E', 'Anggota', 'PPPK']
   ];
   samples.forEach(rowVals => {
     const r = ws.addRow(rowVals);
     r.eachCell((c, idx) => {
       c.border = thin;
       if (idx === 1 || idx === 4) c.alignment = { horizontal: 'center' };
-      if (idx === 5) c.numFmt = '#,##0';
     });
   });
 
@@ -1211,12 +1249,12 @@ async function handleGroupPesertaExcelUpload(file) {
 
     // 1. Cari baris header otomatis (cek 15 baris pertama)
     let headerRowIdx = -1;
-    let colMap = { nama: -1, jabatan: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
+    let colMap = { nama: -1, jabatan: -1, golongan: -1, pangkatGol: -1 };
 
     const maxScan = Math.min(15, ws.rowCount);
     for (let r = 1; r <= maxScan; r++) {
       const row = ws.getRow(r);
-      const found = { nama: -1, jabatan: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
+      const found = { nama: -1, jabatan: -1, golongan: -1, pangkatGol: -1 };
       row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
         const h = extractExcelCellText(cell.value).toLowerCase().replace(/\s+/g, ' ');
         if (!h) return;
@@ -1224,7 +1262,6 @@ async function handleGroupPesertaExcelUpload(file) {
         else if (found.jabatan === -1 && /jabatan|peran|tugas/.test(h)) found.jabatan = colNumber;
         else if (found.pangkatGol === -1 && /pangkat.*gol|gol.*pangkat/.test(h)) found.pangkatGol = colNumber;
         else if (found.golongan === -1 && /golongan|\bgol\b/.test(h)) found.golongan = colNumber;
-        else if (found.satuan === -1 && /satuan|nominal|honor|tarif|besaran/.test(h)) found.satuan = colNumber;
       });
       if (found.nama !== -1) {
         headerRowIdx = r;
@@ -1233,7 +1270,7 @@ async function handleGroupPesertaExcelUpload(file) {
       }
     }
 
-    // Fallback jika file Excel tidak memiliki baris header (No | Nama | Jabatan | Golongan | Satuan)
+    // Fallback jika file Excel tidak memiliki baris header (No | Nama | Jabatan | Golongan)
     let startDataRow = headerRowIdx + 1;
     if (headerRowIdx === -1) {
       startDataRow = 1;
@@ -1241,11 +1278,11 @@ async function handleGroupPesertaExcelUpload(file) {
       const c1 = extractExcelCellText(firstRow.getCell(1).value);
       const hasNoCol = /^\d+\.?$/.test(c1);
       colMap = hasNoCol
-        ? { nama: 2, jabatan: 3, golongan: 4, pangkatGol: -1, satuan: 5 }
-        : { nama: 1, jabatan: 2, golongan: 3, pangkatGol: -1, satuan: 4 };
+        ? { nama: 2, jabatan: 3, golongan: 4, pangkatGol: -1 }
+        : { nama: 1, jabatan: 2, golongan: 3, pangkatGol: -1 };
     }
 
-    const defaultNominal = Number(document.getElementById('grp-nominal-default')?.value || 0);
+    const defaultNominal = parseNumberFormatted(document.getElementById('grp-nominal-default')?.value);
     const imported = [];
 
     for (let r = startDataRow; r <= ws.rowCount; r++) {
@@ -1263,10 +1300,7 @@ async function handleGroupPesertaExcelUpload(file) {
       }
 
       const pangkat = golongan ? getPangkatByGolongan(golongan) : '';
-      const satuanRaw = colMap.satuan > 0 ? parseRupiahCell(row.getCell(colMap.satuan).value) : 0;
-      const satuan = satuanRaw > 0 ? satuanRaw : defaultNominal;
-
-      imported.push({ nama, jabatan, pangkat, golongan, satuan });
+      imported.push({ nama, jabatan, pangkat, golongan, satuan: defaultNominal || '' });
     }
 
     if (!imported.length) {
@@ -1325,7 +1359,7 @@ window.editGroupById = async function (id, returnTo = null, replaceRoute = false
     document.getElementById('grp-judul-sk').value = g.judulSk || '';
     document.getElementById('grp-nomor-sk').value = g.nomorSk || '';
     document.getElementById('grp-tanggal-sk').value = normalizeIsoDate(g.tanggalSk);
-    document.getElementById('grp-nominal-default').value = g.nominalDefault || '';
+    document.getElementById('grp-nominal-default').value = g.nominalDefault ? formatNumberInputVal(g.nominalDefault) : '';
     document.getElementById('grp-nama-ppk').value = g.namaPpk || '';
     document.getElementById('grp-nip-ppk').value = g.nipPpk || '';
     document.getElementById('grp-nama-bendahara').value = g.namaBendahara || '';
@@ -1502,7 +1536,7 @@ window.addSectionBlock = function (containerId, item = {}) {
 
 window.addPesertaRow = function (p = {}) {
   const tbody = document.getElementById('peserta-tbody');
-  const defaultNominal = document.getElementById('rep-nominal-default').value || '';
+  const defaultNominal = parseNumberFormatted(document.getElementById('rep-nominal-default').value) || '';
   appendPesertaRowToTbody(tbody, p, defaultNominal);
 };
 
@@ -2366,7 +2400,7 @@ function collectReportFromForm() {
     rekomendasiIntro: document.getElementById('rep-rekomendasi-intro').value.trim(),
     rekomendasiKebijakan: collectSimpleList('list-rekomendasi'),
     lampiranFiles: STATE.lampiranMedia.map(m => ({ fileId: m.fileId, name: m.name, caption: m.caption || '' })),
-    nominalDefault: Number(document.getElementById('rep-nominal-default').value || 0),
+    nominalDefault: parseNumberFormatted(document.getElementById('rep-nominal-default').value),
     namaPpk: document.getElementById('rep-nama-ppk').value.trim(),
     nipPpk: document.getElementById('rep-nip-ppk').value.trim(),
     namaBendahara: document.getElementById('rep-nama-bendahara').value.trim(),
@@ -2394,7 +2428,7 @@ function resetReportFormForActiveGroup() {
   document.getElementById('rep-nomor-sk').value = g.nomorSk || '';
   document.getElementById('rep-tanggal-sk').value = normalizeIsoDate(g.tanggalSk);
   document.getElementById('rep-judul-sk').value = g.judulSk || '';
-  document.getElementById('rep-nominal-default').value = g.nominalDefault || '';
+  document.getElementById('rep-nominal-default').value = g.nominalDefault ? formatNumberInputVal(g.nominalDefault) : '';
   document.getElementById('rep-nama-ppk').value = g.namaPpk || '';
   document.getElementById('rep-nip-ppk').value = g.nipPpk || '';
   document.getElementById('rep-nama-bendahara').value = g.namaBendahara || '';
@@ -2412,7 +2446,7 @@ function resetReportFormForActiveGroup() {
   renderSharePanels(null, null, g.sharedUnits || [], g.sharedUsers || []);
 }
 
-async function populateFormForEdit(report) {
+async function populateFormForEdit(report, replaceRoute = false) {
   const matchedGrp = STATE.groupsCache.find(g => g.id === report.groupId || (report.nomorSk && normKey(g.nomorSk) === normKey(report.nomorSk)));
   STATE.activeGroup = matchedGrp || {
     id: report.groupId || '',
@@ -2454,7 +2488,7 @@ async function populateFormForEdit(report) {
   document.getElementById('rep-konseptual-intro').value = report.konseptualIntro || '';
   document.getElementById('rep-kesimpulan').value = report.kesimpulan || '';
   document.getElementById('rep-rekomendasi-intro').value = report.rekomendasiIntro || '';
-  document.getElementById('rep-nominal-default').value = report.nominalDefault || '';
+  document.getElementById('rep-nominal-default').value = report.nominalDefault ? formatNumberInputVal(report.nominalDefault) : '';
   document.getElementById('rep-nama-ppk').value = report.namaPpk || '';
   document.getElementById('rep-nip-ppk').value = report.nipPpk || '';
   document.getElementById('rep-nama-bendahara').value = report.namaBendahara || '';
@@ -4720,11 +4754,15 @@ document.addEventListener('DOMContentLoaded', () => {
     resetGroupForm();
     setPageMeta('Buat Laporan', '#/buat-laporan', true);
   });
-  document.getElementById('btn-grp-apply-nominal').addEventListener('click', () => {
-    const val = document.getElementById('grp-nominal-default').value;
-    document.querySelectorAll('#grp-peserta-tbody .p-satuan').forEach(inp => { inp.value = val; });
-    showToast('Nominal satuan diterapkan ke semua peserta kelompok.', 'success');
-  });
+  bindRupiahInput(document.getElementById('grp-nominal-default'));
+bindRupiahInput(document.getElementById('rep-nominal-default'));
+
+document.getElementById('btn-grp-apply-nominal').addEventListener('click', () => {
+  const val = formatNumberInputVal(document.getElementById('grp-nominal-default').value);
+  document.getElementById('grp-nominal-default').value = val;
+  document.querySelectorAll('#grp-peserta-tbody .p-satuan').forEach(inp => { inp.value = val; });
+  showToast('Nominal satuan diterapkan ke semua peserta kelompok.', 'success');
+});
   document.getElementById('input-grp-sk-files').addEventListener('change', e => handleSkFileUpload(e.target.files, 'grp-sk'));
   document.getElementById('btn-dl-peserta-template').addEventListener('click', downloadGroupPesertaTemplate);
   document.getElementById('input-grp-peserta-excel').addEventListener('change', e => handleGroupPesertaExcelUpload(e.target.files[0]));
@@ -4739,7 +4777,7 @@ document.addEventListener('DOMContentLoaded', () => {
       judulSk: document.getElementById('grp-judul-sk').value.trim(),
       nomorSk: document.getElementById('grp-nomor-sk').value.trim(),
       tanggalSk: normalizeIsoDate(document.getElementById('grp-tanggal-sk').value),
-      nominalDefault: Number(document.getElementById('grp-nominal-default').value || 0),
+      nominalDefault: parseNumberFormatted(document.getElementById('grp-nominal-default').value),
       namaPpk: document.getElementById('grp-nama-ppk').value.trim(),
       nipPpk: document.getElementById('grp-nip-ppk').value.trim(),
       namaBendahara: document.getElementById('grp-nama-bendahara').value.trim(),
@@ -4830,10 +4868,11 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('input-sk-files').addEventListener('change', e => handleSkFileUpload(e.target.files, 'sk'));
   document.getElementById('input-lampiran-files').addEventListener('change', e => handleLampiranFileUpload(e.target.files));
   document.getElementById('btn-apply-nominal').addEventListener('click', () => {
-    const val = document.getElementById('rep-nominal-default').value;
-    document.querySelectorAll('#peserta-tbody .p-satuan').forEach(inp => { inp.value = val; });
-    showToast('Nominal satuan diterapkan ke semua peserta.', 'success');
-  });
+  const val = formatNumberInputVal(document.getElementById('rep-nominal-default').value);
+  document.getElementById('rep-nominal-default').value = val;
+  document.querySelectorAll('#peserta-tbody .p-satuan').forEach(inp => { inp.value = val; });
+  showToast('Nominal satuan diterapkan ke semua peserta.', 'success');
+});
 
   // View 2: Daftar Laporan (Kelompok -> Detail Kegiatan & Custom Wrap Dropdown)
   document.getElementById('search-groups-list').addEventListener('input', renderDaftarLaporanGroups);
