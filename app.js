@@ -180,13 +180,13 @@ function normKey(s) {
 }
 
 function getInitials(fullName) {
-  const cleaned = String(fullName || '').replace(/[\(\)\[\]\.,]/g, ' ').trim();
+  const baseName = String(fullName || '').split(',')[0];
+  const cleaned = baseName.replace(/[\(\)\[\]\.]/g, ' ').trim();
   if (!cleaned) return 'LK';
   const words = cleaned.split(/\s+/).filter(Boolean);
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  if (words.length >= 2) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
   return words[0].slice(0, 2).toUpperCase();
 }
-
 function normalizeIsoDate(val) {
   if (!val) return '';
   if (val instanceof Date && !isNaN(val.getTime())) {
@@ -2557,6 +2557,7 @@ function buildReportGroupsSummary() {
       unitKerja: normKey(g.unitKerja) === 'administrator pusat' ? '' : (g.unitKerja || ''),
       createdBy: g.createdBy || '',
       createdAt: g.createdAt || '9999',
+      masterPeserta: Array.isArray(g.peserta) ? g.peserta : [],
       reports: []
     };
     groupsByKey.set(key, obj);
@@ -2593,7 +2594,7 @@ function buildReportGroupsSummary() {
   const result = [];
   groupsByKey.forEach(g => {
     g.reports = sortReportsByActivityDate(g.reports);
-    const payrollRows = g.reports.length ? computePayrollRows(g.reports, true) : [];
+    const payrollRows = g.reports.length ? computePayrollRows(g.reports, true, g.masterPeserta || []) : [];
     g.totalKotor = payrollRows.reduce((acc, x) => acc + Number(x.kotor || 0), 0);
     g.totalPajak = payrollRows.reduce((acc, x) => acc + Number(x.pajak || 0), 0);
     g.totalBersih = payrollRows.reduce((acc, x) => acc + Number(x.bersih || 0), 0);
@@ -4147,7 +4148,7 @@ async function generateAttendanceExcel(report, days, peserta) {
 }
 
 // ==================== EKSPOR DAFTAR BAYAR (PER KEGIATAN & KELOMPOK) ====================
-function computePayrollRows(reportsList, isGroupMode) {
+function computePayrollRows(reportsList, isGroupMode, masterPesertaOrder = []) {
   if (!isGroupMode) {
     const rep = reportsList[0];
     return (rep.peserta || []).map(p => {
@@ -4183,14 +4184,42 @@ function computePayrollRows(reportsList, isGroupMode) {
     });
   });
 
-  return Array.from(map.values()).map(item => {
+  // Susun urutan sesuai master peserta kelompok (peserta dengan 0 kegiatan tidak masuk)
+  const orderedItems = [];
+  const addedKeys = new Set();
+
+  (masterPesertaOrder || []).forEach(mp => {
+    const key = normKey(mp && mp.nama);
+    if (!key || addedKeys.has(key)) return;
+    const found = map.get(key);
+    if (found && found.jumlahKegiatan > 0) {
+      orderedItems.push({
+        nama: found.nama || String(mp.nama || '').trim(),
+        jabatan: found.jabatan || mp.jabatan || '',
+        pangkat: found.pangkat || mp.pangkat || '',
+        golongan: found.golongan || mp.golongan || '',
+        satuan: found.satuan || Number(mp.satuan || 0),
+        jumlahKegiatan: found.jumlahKegiatan
+      });
+      addedKeys.add(key);
+    }
+  });
+
+  // Jika ada peserta tambahan di laporan tertentu yang tidak ada di master kelompok, taruh di bawah
+  map.forEach((item, key) => {
+    if (!addedKeys.has(key) && item.jumlahKegiatan > 0) {
+      orderedItems.push(item);
+      addedKeys.add(key);
+    }
+  });
+
+  return orderedItems.map(item => {
     const kotor = item.satuan * item.jumlahKegiatan;
     const rate = getTaxRate(item.pangkat, item.golongan);
     const pajak = Math.round(kotor * rate);
     return { ...item, kotor, rate, pajak, bersih: kotor - pajak };
   });
 }
-
 window.exportPayrollSingleById = async function (id, format) {
   setLoading(true, 'Menyiapkan Daftar Bayar Per Kegiatan...');
   try {
@@ -4221,16 +4250,22 @@ showToast(`Daftar Bayar Per Kegiatan berhasil dicetak (${format.toUpperCase()}).
 window.exportPayrollGroupDirect = async function (groupId, nomorSk, judulSk, format) {
   setLoading(true, 'Mengakumulasi Daftar Bayar Per Kelompok...');
   try {
-    const res = await apiCall('getReportsByGroup', { groupId, nomorSk, judulSk });
+    const [res, grpRes] = await Promise.all([
+      apiCall('getReportsByGroup', { groupId, nomorSk, judulSk }),
+      groupId ? apiCall('getGroup', { id: groupId }, true).catch(() => null) : Promise.resolve(null)
+    ]);
     const reports = res.reports || [];
     if (!reports.length) return showToast('Tidak ada laporan dalam kelompok tersebut.', 'warn');
-    const rows = computePayrollRows(reports, true);
+
+    const grpObj = (grpRes && grpRes.group)
+      || STATE.groupsCache.find(g => g.id === groupId || (nomorSk && normKey(g.nomorSk) === normKey(nomorSk)));
+    const masterPeserta = (grpObj && Array.isArray(grpObj.peserta)) ? grpObj.peserta : [];
+
+    const rows = computePayrollRows(reports, true, masterPeserta);
     if (!rows.length) return showToast('Belum ada peserta pada laporan-laporan dalam kelompok ini.', 'warn');
 
-    const grpObj = STATE.groupsCache.find(g => g.id === groupId || (nomorSk && normKey(g.nomorSk) === normKey(nomorSk)));
     const refRep = reports.find(r => r.namaPpk || r.namaBendahara || r.tanggalSk) || reports[0];
     const rawTgl = (grpObj && grpObj.tanggalSk) || refRep.tanggalSk || '';
-
     const meta = {
       judulTim: judulSk || (grpObj && grpObj.judulSk) || nomorSk || 'KELOMPOK KEGIATAN',
       nomorSk: nomorSk || (grpObj && grpObj.nomorSk) || '-',
