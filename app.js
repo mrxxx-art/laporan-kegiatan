@@ -28,8 +28,9 @@ const STATE = {
   activeGroup: null,
   selectedReportGroupKey: null,
   selectedReportIds: new Set(),
-  moveTargetGroupId: '',
+ moveTargetGroupId: '',
   editGroupReturnTo: null,
+  participantMatrix: null,
   grpSkMedia: [],
   skMedia: [],
   lampiranMedia: [],
@@ -971,6 +972,213 @@ function collectPesertaFromTbody(tbodyId) {
     if (nama) peserta.push({ nama, jabatan, pangkat, golongan, satuan });
   });
   return peserta;
+}
+
+// ==================== UPLOAD & TEMPLATE EXCEL PESERTA KELOMPOK ====================
+function extractExcelCellText(val) {
+  if (val === null || val === undefined) return '';
+  if (typeof val === 'object') {
+    if (Array.isArray(val.richText)) return val.richText.map(r => r.text || '').join('').trim();
+    if (val.result !== undefined && val.result !== null) return String(val.result).trim();
+    if (val.text !== undefined) return String(val.text).trim();
+  }
+  return String(val).trim();
+}
+
+function parseRupiahCell(val) {
+  if (typeof val === 'number' && !isNaN(val)) return Math.round(val);
+  if (val && typeof val === 'object' && typeof val.result === 'number' && !isNaN(val.result)) {
+    return Math.round(val.result);
+  }
+  const s = extractExcelCellText(val).replace(/[.,]00\s*$/, '');
+  const digits = s.replace(/[^\d]/g, '');
+  return digits ? Number(digits) : 0;
+}
+
+function splitPangkatGolongan(rawStr) {
+  const text = String(rawStr || '').trim();
+  if (!text) return { pangkat: '', golongan: '' };
+
+  const m = text.match(/(?:^|[\s,\(\/\-\n])((?:IV|III|II|I)\s*\/\s*[a-eA-E]|PPPK|HONORER|NON[\s-]?PNS)\b/i);
+  if (m) {
+    let gol = m[1].replace(/\s+/g, '');
+    if (/^(IV|III|II|I)\/[a-eA-E]$/.test(gol)) {
+      const [rom, ltr] = gol.split('/');
+      gol = rom.toUpperCase() + '/' + ltr.toLowerCase();
+    } else if (/^pppk$/i.test(gol)) {
+      gol = 'PPPK';
+    } else if (/^honorer$/i.test(gol)) {
+      gol = 'Honorer';
+    }
+    const pangkat = text
+      .replace(m[0], ' ')
+      .replace(/[\(\)\n\r]+/g, ' ')
+      .replace(/^[\s,\/\-]+|[\s,\/\-]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return { pangkat, golongan: gol };
+  }
+
+  const lines = text.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  if (lines.length >= 2) return { pangkat: lines[0], golongan: lines[1] };
+  return { pangkat: text, golongan: '' };
+}
+
+async function downloadGroupPesertaTemplate() {
+  if (!window.ExcelJS) return showToast('Library Excel belum termuat. Refresh halaman.', 'error');
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Peserta');
+  ws.columns = [
+    { header: 'No', width: 6 },
+    { header: 'Nama Peserta', width: 34 },
+    { header: 'Jabatan', width: 22 },
+    { header: 'Pangkat', width: 20 },
+    { header: 'Golongan', width: 13 },
+    { header: 'Satuan (Rp)', width: 16 }
+  ];
+  const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+  const head = ws.getRow(1);
+  head.height = 24;
+  head.eachCell(c => {
+    c.font = { bold: true };
+    c.alignment = { horizontal: 'center', vertical: 'middle' };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    c.border = thin;
+  });
+
+  const sampleNominal = Number(document.getElementById('grp-nominal-default')?.value || 300000);
+  const samples = [
+    [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'Pembina', 'IV/a', sampleNominal],
+    [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'Penata', 'III/c', sampleNominal],
+    [3, 'Contoh Nama Ketiga, S.E', 'Anggota', 'PPPK', 'PPPK', sampleNominal]
+  ];
+  samples.forEach(rowVals => {
+    const r = ws.addRow(rowVals);
+    r.eachCell((c, idx) => {
+      c.border = thin;
+      if (idx === 1 || idx === 5) c.alignment = { horizontal: 'center' };
+      if (idx === 6) c.numFmt = '#,##0';
+    });
+  });
+
+  const buf = await wb.xlsx.writeBuffer();
+  downloadBlob(
+    new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    'Template_Peserta_Kelompok.xlsx'
+  );
+  showToast('Template Excel peserta berhasil diunduh.', 'success');
+}
+
+async function handleGroupPesertaExcelUpload(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    showToast('Gunakan file Excel berformat .xlsx (simpan ulang sebagai Excel Workbook .xlsx).', 'warn');
+    document.getElementById('input-grp-peserta-excel').value = '';
+    return;
+  }
+  if (!window.ExcelJS) {
+    showToast('Library Excel belum termuat. Refresh halaman.', 'error');
+    return;
+  }
+
+  setLoading(true, 'Membaca daftar peserta dari file Excel...');
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    if (!ws) throw new Error('Worksheet Excel kosong.');
+
+    // 1. Cari baris header otomatis (cek 15 baris pertama)
+    let headerRowIdx = -1;
+    let colMap = { nama: -1, jabatan: -1, pangkat: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
+
+    const maxScan = Math.min(15, ws.rowCount);
+    for (let r = 1; r <= maxScan; r++) {
+      const row = ws.getRow(r);
+      const found = { nama: -1, jabatan: -1, pangkat: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
+      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        const h = extractExcelCellText(cell.value).toLowerCase().replace(/\s+/g, ' ');
+        if (!h) return;
+        if (found.nama === -1 && /\bnama\b/.test(h)) found.nama = colNumber;
+        else if (found.jabatan === -1 && /jabatan|peran|tugas/.test(h)) found.jabatan = colNumber;
+        else if (found.pangkatGol === -1 && /pangkat.*gol|gol.*pangkat/.test(h)) found.pangkatGol = colNumber;
+        else if (found.pangkat === -1 && /pangkat/.test(h)) found.pangkat = colNumber;
+        else if (found.golongan === -1 && /golongan|\bgol\b/.test(h)) found.golongan = colNumber;
+        else if (found.satuan === -1 && /satuan|nominal|honor|tarif|besaran/.test(h)) found.satuan = colNumber;
+      });
+      if (found.nama !== -1) {
+        headerRowIdx = r;
+        colMap = found;
+        break;
+      }
+    }
+
+    // Fallback jika file Excel tidak memiliki baris header
+    let startDataRow = headerRowIdx + 1;
+    if (headerRowIdx === -1) {
+      startDataRow = 1;
+      const firstRow = ws.getRow(1);
+      const c1 = extractExcelCellText(firstRow.getCell(1).value);
+      const hasNoCol = /^\d+\.?$/.test(c1);
+      colMap = hasNoCol
+        ? { nama: 2, jabatan: 3, pangkat: 4, golongan: 5, pangkatGol: -1, satuan: 6 }
+        : { nama: 1, jabatan: 2, pangkat: 3, golongan: 4, pangkatGol: -1, satuan: 5 };
+    }
+
+    const defaultNominal = Number(document.getElementById('grp-nominal-default')?.value || 0);
+    const imported = [];
+
+    for (let r = startDataRow; r <= ws.rowCount; r++) {
+      const row = ws.getRow(r);
+      const nama = colMap.nama > 0 ? extractExcelCellText(row.getCell(colMap.nama).value) : '';
+      if (!nama) continue;
+      if (/^(total|jumlah|setuju dibayar|lunas dibayar|pejabat pembuat|bendahara|nip\.|no\.?)$/i.test(nama)) break;
+
+      const jabatan = colMap.jabatan > 0 ? extractExcelCellText(row.getCell(colMap.jabatan).value) : '';
+      let pangkat = colMap.pangkat > 0 ? extractExcelCellText(row.getCell(colMap.pangkat).value) : '';
+      let golongan = colMap.golongan > 0 ? extractExcelCellText(row.getCell(colMap.golongan).value) : '';
+
+      if (colMap.pangkatGol > 0) {
+        const pg = splitPangkatGolongan(extractExcelCellText(row.getCell(colMap.pangkatGol).value));
+        if (!pangkat) pangkat = pg.pangkat;
+        if (!golongan) golongan = pg.golongan;
+      } else if (pangkat && !golongan) {
+        const pg = splitPangkatGolongan(pangkat);
+        if (pg.golongan) { pangkat = pg.pangkat; golongan = pg.golongan; }
+      }
+
+      const satuanRaw = colMap.satuan > 0 ? parseRupiahCell(row.getCell(colMap.satuan).value) : 0;
+      const satuan = satuanRaw > 0 ? satuanRaw : defaultNominal;
+
+      imported.push({ nama, jabatan, pangkat, golongan, satuan });
+    }
+
+    if (!imported.length) {
+      throw new Error('Tidak ditemukan data peserta yang valid. Pastikan ada kolom "Nama" / gunakan Template Excel.');
+    }
+
+    const tbody = document.getElementById('grp-peserta-tbody');
+    const existing = collectPesertaFromTbody('grp-peserta-tbody');
+    if (existing.length > 0) {
+      const replaceAll = confirm(
+        `Terbaca ${imported.length} peserta dari Excel.\n\n` +
+        `Klik OK untuk MENGGANTI seluruh daftar peserta saat ini (${existing.length} orang).\n` +
+        `Klik Cancel untuk MENAMBAHKAN ke bawah daftar peserta yang sudah ada.`
+      );
+      if (replaceAll) tbody.innerHTML = '';
+    } else {
+      tbody.innerHTML = '';
+    }
+
+    imported.forEach(p => window.addGroupPesertaRow(p));
+    showToast(`Berhasil mengimpor ${imported.length} peserta dari Excel!`, 'success');
+  } catch (err) {
+    showToast('Gagal membaca Excel: ' + err.message, 'error');
+  } finally {
+    setLoading(false);
+    document.getElementById('input-grp-peserta-excel').value = '';
+  }
 }
 
 window.editGroupById = async function (id, returnTo = null, replaceRoute = false) {
@@ -2435,15 +2643,26 @@ function renderReportGroupDetail(g) {
   `;
 
   const btnDetailEdit = document.getElementById('btn-detail-edit-group');
-if (btnDetailEdit) {
-  if (canModifyGroupObj(g)) {
-    btnDetailEdit.classList.remove('hidden');
-    btnDetailEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
-  } else {
-    btnDetailEdit.classList.add('hidden');
-    btnDetailEdit.onclick = null;
+  if (btnDetailEdit) {
+    if (canModifyGroupObj(g)) {
+      btnDetailEdit.classList.remove('hidden');
+      btnDetailEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
+    } else {
+      btnDetailEdit.classList.add('hidden');
+      btnDetailEdit.onclick = null;
+    }
   }
-}
+
+  const btnDetailPeserta = document.getElementById('btn-detail-edit-peserta');
+  if (btnDetailPeserta) {
+    if (canModifyGroupObj(g) && g.reports.length > 0) {
+      btnDetailPeserta.classList.remove('hidden');
+      btnDetailPeserta.onclick = () => openGroupParticipantsModal(g);
+    } else {
+      btnDetailPeserta.classList.add('hidden');
+      btnDetailPeserta.onclick = null;
+    }
+  }
 
 document.getElementById('btn-detail-pay-excel').onclick = () => window.exportPayrollGroupDirect(g.groupId, g.nomorSk, g.judulSk, 'excel');
 document.getElementById('btn-detail-pay-pdf').onclick = () => window.exportPayrollGroupDirect(g.groupId, g.nomorSk, g.judulSk, 'pdf');
@@ -2662,6 +2881,380 @@ async function confirmBulkMoveGroup() {
     showToast(res.message || `${ids.length} kegiatan berhasil dipindahkan.`, 'success');
     await Promise.all([loadGroupsList(true), loadReportsList(true)]);
   } catch (e) {} finally {
+    setLoading(false);
+  }
+}
+
+// ==================== MODAL MATRIKS EDIT PESERTA PER KELOMPOK ====================
+function formatShortDateId(isoDate) {
+  const iso = normalizeIsoDate(isoDate);
+  if (!iso) return 'Tgl?';
+  const parts = iso.split('-');
+  const moIdx = Number(parts[1]) - 1;
+  const monShort = (BULAN_ID[moIdx] || '').slice(0, 3);
+  return `${Number(parts[2])} ${monShort}`;
+}
+
+async function openGroupParticipantsModal(groupSummary) {
+  if (!groupSummary || !groupSummary.reports.length) {
+    return showToast('Belum ada kegiatan di dalam kelompok ini.', 'warn');
+  }
+
+  setLoading(true, 'Memuat data peserta kelompok & seluruh kegiatan...');
+  try {
+    const [grpRes, repRes] = await Promise.all([
+      groupSummary.groupId ? apiCall('getGroup', { id: groupSummary.groupId }) : Promise.resolve({ group: null }),
+      apiCall('getReportsByGroup', {
+        groupId: groupSummary.groupId,
+        nomorSk: groupSummary.nomorSk,
+        judulSk: groupSummary.judulSk
+      })
+    ]);
+
+    const masterGroup = grpRes && grpRes.group ? grpRes.group : null;
+    const masterPeserta = (masterGroup && Array.isArray(masterGroup.peserta) ? masterGroup.peserta : [])
+      .filter(p => p && String(p.nama || '').trim())
+      .map(p => ({
+        nama: String(p.nama || '').trim(),
+        jabatan: String(p.jabatan || '').trim(),
+        pangkat: String(p.pangkat || '').trim(),
+        golongan: String(p.golongan || '').trim(),
+        satuan: Number(p.satuan || (masterGroup ? masterGroup.nominalDefault : 0) || 0)
+      }));
+
+    // Map laporan lengkap berdasarkan ID agar urutan 1..N tetap mengikuti urutan tanggal di Daftar Kegiatan
+    const fullMap = new Map();
+    (repRes.reports || []).forEach(r => fullMap.set(r.id, r));
+
+    const activities = sortReportsByActivityDate(groupSummary.reports).map((r, idx) => {
+      const full = fullMap.get(r.id) || {};
+      return {
+        index: idx + 1,
+        id: r.id,
+        judulLaporan: r.judulLaporan || '(Tanpa Judul)',
+        tanggalMulai: r.tanggalMulai || '',
+        tanggalSelesai: r.tanggalSelesai || '',
+        canEdit: r.canEdit !== false,
+        nominalDefault: Number(full.nominalDefault || r.nominalDefault || (masterGroup ? masterGroup.nominalDefault : 0) || 0),
+        peserta: Array.isArray(full.peserta) ? full.peserta : (Array.isArray(r.peserta) ? r.peserta : [])
+      };
+    });
+
+    // Gabungkan peserta master kelompok + peserta tambahan yang mungkin sudah ada di laporan tertentu
+    const participants = [];
+    const seen = new Set();
+    const pushParticipant = (p, fallbackNominal = 0) => {
+      const key = normKey(p.nama);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      participants.push({
+        nama: String(p.nama || '').trim(),
+        jabatan: String(p.jabatan || '').trim(),
+        pangkat: String(p.pangkat || '').trim(),
+        golongan: String(p.golongan || '').trim(),
+        satuan: Number(p.satuan || fallbackNominal || 0)
+      });
+    };
+
+    const grpNom = Number((masterGroup && masterGroup.nominalDefault) || 0);
+    masterPeserta.forEach(p => pushParticipant(p, grpNom));
+    activities.forEach(act => {
+      act.peserta.forEach(p => pushParticipant(p, act.nominalDefault || grpNom));
+    });
+
+    // Bangun matriks centang sesuai kondisi aktual tiap kegiatan saat ini
+    const checks = participants.map(p => {
+      const pKey = normKey(p.nama);
+      return activities.map(act => act.peserta.some(ap => normKey(ap.nama) === pKey));
+    });
+
+    STATE.participantMatrix = {
+      groupKey: groupSummary.key,
+      groupId: groupSummary.groupId,
+      judulSk: groupSummary.judulSk || groupSummary.nomorSk || 'Kelompok Kegiatan',
+      nomorSk: groupSummary.nomorSk || '',
+      groupNominalDefault: grpNom,
+      masterParticipants: masterPeserta,
+      activities,
+      participants,
+      checks
+    };
+
+    document.getElementById('peserta-modal-subtitle').textContent =
+      `${STATE.participantMatrix.judulSk} • ${activities.length} Kegiatan (urut tanggal paling awal)`;
+
+    const legendList = document.getElementById('matrix-legend-list');
+    legendList.innerHTML = activities.map(act => {
+      const tgl = act.tanggalMulai ? formatTanggalIndo(act.tanggalMulai, false) : 'Tanggal belum diisi';
+      return `<li><b>${escapeHtml(act.judulLaporan)}</b> <span class="muted">(${escapeHtml(tgl)})</span></li>`;
+    }).join('');
+    document.getElementById('matrix-activities-legend').open = false;
+
+    renderParticipantMatrixTable();
+    document.getElementById('modal-group-participants').classList.remove('hidden');
+
+    if (typeof setPageMeta === 'function') {
+      const routeId = groupSummary.groupId || encodeURIComponent(groupSummary.key);
+      setPageMeta(
+        `Edit Peserta — ${STATE.participantMatrix.judulSk}`,
+        `#/daftar-laporan/kelompok/${routeId}/edit-peserta`,
+        true
+      );
+    }
+  } catch (err) {
+    showToast('Gagal memuat matriks peserta: ' + err.message, 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+function closeGroupParticipantsModal() {
+  document.getElementById('modal-group-participants').classList.add('hidden');
+  const prevKey = STATE.participantMatrix ? STATE.participantMatrix.groupKey : STATE.selectedReportGroupKey;
+  STATE.participantMatrix = null;
+
+  if (typeof setPageMeta === 'function' && prevKey && document.getElementById('view-daftar-laporan')?.classList.contains('active')) {
+    const grp = buildReportGroupsSummary().find(g => g.key === prevKey);
+    if (grp) {
+      const routeId = grp.groupId || encodeURIComponent(grp.key);
+      const slug = slugifyPathPart(grp.judulSk || grp.nomorSk);
+      setPageMeta(`${grp.judulSk || grp.nomorSk} — Daftar Laporan`, `#/daftar-laporan/kelompok/${routeId}/${slug}`, true);
+    }
+  }
+}
+
+function reloadMatrixFromGroupMaster() {
+  const m = STATE.participantMatrix;
+  if (!m) return;
+  if (!m.masterParticipants.length) {
+    return showToast('Daftar peserta pada data Kelompok masih kosong. Isi terlebih dahulu lewat tombol Edit Kelompok.', 'warn');
+  }
+
+  m.participants = m.masterParticipants.map(p => ({ ...p }));
+  m.checks = m.participants.map(() => m.activities.map(act => act.canEdit));
+  renderParticipantMatrixTable();
+  showToast(
+    `Daftar peserta dimuat ulang (${m.participants.length} orang) dan dicentang untuk seluruh ${m.activities.length} kegiatan. Silakan uncheck jika ada yang tidak ikut.`,
+    'success'
+  );
+}
+
+function toggleAllMatrixChecks(checked) {
+  const m = STATE.participantMatrix;
+  if (!m) return;
+  m.checks = m.participants.map(() => m.activities.map(act => (act.canEdit ? checked : false)));
+  renderParticipantMatrixTable();
+}
+
+function renderParticipantMatrixTable() {
+  const m = STATE.participantMatrix;
+  if (!m) return;
+  const thead = document.getElementById('matrix-peserta-thead');
+  const tbody = document.getElementById('matrix-peserta-tbody');
+
+  // Header: No | Nama Peserta | Kegiatan 1..N
+  let headHtml = `
+    <tr>
+      <th class="col-sticky-no">No</th>
+      <th class="col-sticky-name">
+        Nama Peserta <small class="muted" style="font-weight:500;">(centang samping nama = semua keg.)</small>
+      </th>
+  `;
+  m.activities.forEach((act, aIdx) => {
+    const tglFull = act.tanggalMulai ? formatTanggalIndo(act.tanggalMulai, false) : 'Tanggal belum diisi';
+    const titleTip = `Kegiatan ${act.index}: ${act.judulLaporan} (${tglFull})`;
+    headHtml += `
+      <th class="matrix-col-head" title="${escapeHtml(titleTip)}">
+        <span class="keg-num">Keg. ${act.index}</span>
+        <span class="keg-date">${escapeHtml(formatShortDateId(act.tanggalMulai))}</span>
+        <input type="checkbox" class="bulk-checkbox matrix-col-all" data-aidx="${aIdx}" ${act.canEdit ? '' : 'disabled'} title="Centang / hapus centang semua peserta untuk Kegiatan ${act.index}">
+      </th>
+    `;
+  });
+  headHtml += '</tr>';
+  thead.innerHTML = headHtml;
+
+  // Body: Baris per Peserta
+  if (!m.participants.length) {
+    tbody.innerHTML = `<tr><td colspan="${m.activities.length + 2}" class="center muted" style="padding:20px;">Belum ada peserta. Klik Edit Kelompok untuk menambahkan peserta (bisa via Upload Excel).</td></tr>`;
+    updateMatrixSummaryCounts();
+    return;
+  }
+
+  tbody.innerHTML = '';
+  m.participants.forEach((p, pIdx) => {
+    const tr = document.createElement('tr');
+    const infoParts = [p.jabatan, [p.pangkat, p.golongan].filter(Boolean).join(' ')].filter(Boolean);
+    const metaLine = infoParts.join(' • ') + (p.satuan ? ` • Rp ${formatRupiah(p.satuan)}` : '');
+
+    let rowHtml = `
+      <td class="col-sticky-no">${pIdx + 1}</td>
+      <td class="col-sticky-name">
+        <div class="matrix-name-cell">
+          <div class="matrix-name-meta">
+            <strong>${escapeHtml(p.nama)}</strong>
+            <small>${escapeHtml(metaLine || '-')}</small>
+          </div>
+          <div class="matrix-row-ctrl">
+            <input type="checkbox" class="bulk-checkbox matrix-row-all" data-pidx="${pIdx}" title="Centang / hapus centang semua kegiatan untuk ${escapeHtml(p.nama)}">
+            <span class="matrix-count-pill" id="matrix-row-cnt-${pIdx}">0/${m.activities.length}</span>
+          </div>
+        </div>
+      </td>
+    `;
+
+    m.activities.forEach((act, aIdx) => {
+      const checked = !!(m.checks[pIdx] && m.checks[pIdx][aIdx]);
+      const tip = `${p.nama} — Keg. ${act.index}: ${act.judulLaporan}`;
+      rowHtml += `
+        <td class="matrix-cell-check ${checked ? 'is-checked' : ''}" data-pidx="${pIdx}" data-aidx="${aIdx}" title="${escapeHtml(tip)}">
+          <input type="checkbox" class="bulk-checkbox matrix-cell-cb" data-pidx="${pIdx}" data-aidx="${aIdx}" ${checked ? 'checked' : ''} ${act.canEdit ? '' : 'disabled'}>
+        </td>
+      `;
+    });
+
+    tr.innerHTML = rowHtml;
+    tbody.appendChild(tr);
+  });
+
+  // Event: klik sel / checkbox sel
+  tbody.querySelectorAll('.matrix-cell-cb').forEach(cb => {
+    cb.addEventListener('change', () => {
+      const pIdx = Number(cb.dataset.pidx);
+      const aIdx = Number(cb.dataset.aidx);
+      m.checks[pIdx][aIdx] = cb.checked;
+      cb.closest('td').classList.toggle('is-checked', cb.checked);
+      updateMatrixSummaryCounts();
+    });
+  });
+
+  tbody.querySelectorAll('.matrix-cell-check').forEach(td => {
+    td.addEventListener('click', (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      const cb = td.querySelector('.matrix-cell-cb');
+      if (cb && !cb.disabled) {
+        cb.checked = !cb.checked;
+        cb.dispatchEvent(new Event('change'));
+      }
+    });
+  });
+
+  // Event: checkbox semua kegiatan per 1 peserta (baris)
+  tbody.querySelectorAll('.matrix-row-all').forEach(rowCb => {
+    rowCb.addEventListener('change', () => {
+      const pIdx = Number(rowCb.dataset.pidx);
+      const val = rowCb.checked;
+      m.activities.forEach((act, aIdx) => {
+        if (!act.canEdit) return;
+        m.checks[pIdx][aIdx] = val;
+        const cellCb = tbody.querySelector(`.matrix-cell-cb[data-pidx="${pIdx}"][data-aidx="${aIdx}"]`);
+        if (cellCb) {
+          cellCb.checked = val;
+          cellCb.closest('td').classList.toggle('is-checked', val);
+        }
+      });
+      updateMatrixSummaryCounts();
+    });
+  });
+
+  // Event: checkbox semua peserta per 1 kegiatan (kolom)
+  thead.querySelectorAll('.matrix-col-all').forEach(colCb => {
+    colCb.addEventListener('change', () => {
+      const aIdx = Number(colCb.dataset.aidx);
+      const val = colCb.checked;
+      m.participants.forEach((_, pIdx) => {
+        m.checks[pIdx][aIdx] = val;
+        const cellCb = tbody.querySelector(`.matrix-cell-cb[data-pidx="${pIdx}"][data-aidx="${aIdx}"]`);
+        if (cellCb) {
+          cellCb.checked = val;
+          cellCb.closest('td').classList.toggle('is-checked', val);
+        }
+      });
+      updateMatrixSummaryCounts();
+    });
+  });
+
+  updateMatrixSummaryCounts();
+}
+
+function updateMatrixSummaryCounts() {
+  const m = STATE.participantMatrix;
+  if (!m) return;
+  const totalActs = m.activities.length;
+  const totalParts = m.participants.length;
+  let totalChecked = 0;
+
+  // Sinkronkan jumlah & status checkbox per baris peserta
+  m.participants.forEach((_, pIdx) => {
+    const rowChecks = m.checks[pIdx] || [];
+    const cnt = rowChecks.filter(Boolean).length;
+    totalChecked += cnt;
+
+    const pill = document.getElementById(`matrix-row-cnt-${pIdx}`);
+    if (pill) {
+      pill.textContent = `${cnt}/${totalActs}`;
+      pill.classList.toggle('zero', cnt === 0);
+    }
+    const rowCb = document.querySelector(`#matrix-peserta-tbody .matrix-row-all[data-pidx="${pIdx}"]`);
+    if (rowCb) {
+      rowCb.checked = totalActs > 0 && cnt === totalActs;
+      rowCb.indeterminate = cnt > 0 && cnt < totalActs;
+    }
+  });
+
+  // Sinkronkan status checkbox header per kolom kegiatan
+  m.activities.forEach((_, aIdx) => {
+    let colCnt = 0;
+    m.participants.forEach((__, pIdx) => { if (m.checks[pIdx] && m.checks[pIdx][aIdx]) colCnt++; });
+    const colCb = document.querySelector(`#matrix-peserta-thead .matrix-col-all[data-aidx="${aIdx}"]`);
+    if (colCb) {
+      colCb.checked = totalParts > 0 && colCnt === totalParts;
+      colCb.indeterminate = colCnt > 0 && colCnt < totalParts;
+    }
+  });
+
+  const infoEl = document.getElementById('matrix-summary-info');
+  if (infoEl) {
+    infoEl.textContent = `${totalParts} Peserta × ${totalActs} Kegiatan • Total ${totalChecked} keterlibatan tercentang`;
+  }
+}
+
+async function saveGroupParticipantsMatrix() {
+  const m = STATE.participantMatrix;
+  if (!m) return;
+
+  const updates = [];
+  m.activities.forEach((act, aIdx) => {
+    if (!act.canEdit) return;
+    const pesertaList = [];
+    m.participants.forEach((p, pIdx) => {
+      if (m.checks[pIdx] && m.checks[pIdx][aIdx]) {
+        pesertaList.push({
+          nama: p.nama,
+          jabatan: p.jabatan || '',
+          pangkat: p.pangkat || '',
+          golongan: p.golongan || '',
+          satuan: Number(p.satuan || act.nominalDefault || m.groupNominalDefault || 0)
+        });
+      }
+    });
+    updates.push({ reportId: act.id, peserta: pesertaList });
+  });
+
+  if (!updates.length) return showToast('Tidak ada kegiatan yang dapat diperbarui.', 'warn');
+
+  setLoading(true, `Menyimpan keterlibatan peserta pada ${updates.length} kegiatan...`);
+  try {
+    const res = await apiCall('updateGroupParticipantsMatrix', {
+      groupId: m.groupId,
+      updates
+    });
+    closeGroupParticipantsModal();
+    showToast(res.message || `Daftar peserta berhasil disimpan ke ${updates.length} kegiatan.`, 'success');
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (err) {
+    showToast('Gagal menyimpan perubahan peserta: ' + err.message, 'error');
+  } finally {
     setLoading(false);
   }
 }
@@ -3835,6 +4428,8 @@ document.addEventListener('DOMContentLoaded', () => {
     showToast('Nominal satuan diterapkan ke semua peserta kelompok.', 'success');
   });
   document.getElementById('input-grp-sk-files').addEventListener('change', e => handleSkFileUpload(e.target.files, 'grp-sk'));
+  document.getElementById('btn-dl-peserta-template').addEventListener('click', downloadGroupPesertaTemplate);
+  document.getElementById('input-grp-peserta-excel').addEventListener('change', e => handleGroupPesertaExcelUpload(e.target.files[0]));
 
   document.getElementById('group-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -3984,6 +4579,15 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-cancel-move-modal').addEventListener('click', closeMoveGroupModal);
   document.getElementById('search-move-target').addEventListener('input', renderMoveTargetList);
   document.getElementById('btn-confirm-move-group').addEventListener('click', confirmBulkMoveGroup);
+
+  // Modal Matriks Edit Peserta per Kelompok
+  document.getElementById('btn-close-peserta-modal').addEventListener('click', closeGroupParticipantsModal);
+  document.getElementById('btn-cancel-peserta-modal').addEventListener('click', closeGroupParticipantsModal);
+  document.getElementById('btn-matrix-reload-group').addEventListener('click', reloadMatrixFromGroupMaster);
+  document.getElementById('btn-matrix-check-all').addEventListener('click', () => toggleAllMatrixChecks(true));
+  document.getElementById('btn-matrix-uncheck-all').addEventListener('click', () => toggleAllMatrixChecks(false));
+  document.getElementById('btn-save-peserta-matrix').addEventListener('click', saveGroupParticipantsMatrix);
+
   document.getElementById('btn-group-pay-excel').addEventListener('click', () => exportPayrollGroup('excel'));
   document.getElementById('btn-group-pay-pdf').addEventListener('click', () => exportPayrollGroup('pdf'));
 
