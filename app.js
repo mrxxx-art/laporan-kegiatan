@@ -485,9 +485,11 @@ function forceLogout(reasonMsg) {
   STATE.activeGroup = null;
 STATE.selectedReportGroupKey = null;
 STATE.selectedReportIds.clear();
-STATE.editGroupReturnTo = null;
-STATE.reportsCache = [];
+  STATE.editGroupReturnTo = null;
+  STATE.participantMatrix = null;
+  STATE.reportsCache = [];
   STATE.groupsCache = [];
+  STATE.logsCache = [];
   localStorage.removeItem(STORAGE_KEY_SESSION);
   localStorage.removeItem(STORAGE_KEY_IDLE);
   if (tok) {
