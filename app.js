@@ -3959,7 +3959,6 @@ function generateAttendancePDF(report, days, peserta) {
 
   days.forEach((dayStr, dIdx) => {
     if (dIdx > 0) doc.addPage();
-    const startPageForDay = doc.internal.getNumberOfPages();
     const tglLabel = `Hari/Tanggal : ${formatTanggalIndo(dayStr, true)}`;
 
     doc.setFont('helvetica', 'bold');
