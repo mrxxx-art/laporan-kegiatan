@@ -53,8 +53,33 @@ const GOLONGAN_OPTIONS = [
   'III/d', 'III/c', 'III/b', 'III/a',
   'II/d', 'II/c', 'II/b', 'II/a',
   'I/d', 'I/c', 'I/b', 'I/a',
-  'PPPK', 'Honorer'
+  'PPPK', 'Pegawai BLU'
 ];
+
+const GOLONGAN_PANGKAT_MAP = {
+  'i/a': 'Juru Muda',
+  'i/b': 'Juru Muda Tk. I',
+  'i/c': 'Juru',
+  'i/d': 'Juru Tk. I',
+  'ii/a': 'Pengatur Muda',
+  'ii/b': 'Pengatur Muda Tk. I',
+  'ii/c': 'Pengatur',
+  'ii/d': 'Pengatur Tk. I',
+  'iii/a': 'Penata Muda',
+  'iii/b': 'Penata Muda Tk. I',
+  'iii/c': 'Penata',
+  'iii/d': 'Penata Tk. I',
+  'iv/a': 'Pembina',
+  'iv/b': 'Pembina Tk. I',
+  'iv/c': 'Pembina Utama Muda',
+  'iv/d': 'Pembina Utama Madya',
+  'iv/e': 'Pembina Utama'
+};
+
+function getPangkatByGolongan(golonganStr) {
+  const key = String(golonganStr || '').replace(/\s+/g, '').toLowerCase();
+  return GOLONGAN_PANGKAT_MAP[key] || '';
+}
 
 // ==================== INDEXEDDB MEDIA CACHE (SUPER CEPAT) ====================
 const MediaCacheDB = {
@@ -540,7 +565,7 @@ async function enterAppShell() {
   updateUserSidebar();
   startIdleWatcher();
   preloadCoverLogo();
-  showStage(1, true);
+  showStage(1, true, false);
   await Promise.all([
     loadUnitsList(true),
     loadGroupsList(true),
@@ -661,7 +686,7 @@ function switchView(viewName, opts = {}) {
   }
 }
 
-function showStage(stageNum, replaceRoute = false) {
+function showStage(stageNum, replaceRoute = false, updateMeta = true) {
   const s1 = document.getElementById('stage-group-wrapper');
   const s2 = document.getElementById('stage-activity-wrapper');
   const p1 = document.getElementById('step-pill-1');
@@ -674,7 +699,7 @@ function showStage(stageNum, replaceRoute = false) {
     p1.classList.add('active');
     p2.classList.remove('active');
     document.getElementById('page-title').textContent = 'Buat Laporan — Pilih / Buat Kelompok';
-    if (isBuatActive) {
+    if (isBuatActive && updateMeta) {
       const grpEditId = document.getElementById('grp-id')?.value;
       const grpJudul = document.getElementById('grp-judul-sk')?.value.trim();
       if (grpEditId) {
@@ -696,7 +721,7 @@ function showStage(stageNum, replaceRoute = false) {
     document.getElementById('page-title').textContent = grpName
       ? 'Kegiatan — ' + grpName
       : 'Buat Laporan Kegiatan';
-    if (isBuatActive) {
+    if (isBuatActive && updateMeta) {
       const repId = document.getElementById('rep-id')?.value;
       const repJudul = document.getElementById('rep-judul-laporan')?.value.trim();
       if (repId) {
@@ -959,31 +984,41 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
   const tr = document.createElement('tr');
   const dlId = 'gol-dl-' + Math.random().toString(36).slice(2, 8);
   const opts = GOLONGAN_OPTIONS.map(g => `<option value="${g}">`).join('');
+  const initGol = String(p.golongan || '').trim();
+  const initPangkat = initGol ? getPangkatByGolongan(initGol) : '';
+
   tr.innerHTML = `
     <td class="p-no center"></td>
     <td><input type="text" class="p-nama" placeholder="Nama lengkap & gelar" value="${escapeHtml(p.nama || '')}"></td>
     <td><input type="text" class="p-jabatan" placeholder="Mis: Ketua / Anggota" value="${escapeHtml(p.jabatan || '')}"></td>
-    <td><input type="text" class="p-pangkat" placeholder="Mis: Pembina" value="${escapeHtml(p.pangkat || '')}"></td>
     <td>
-      <input type="text" class="p-golongan" list="${dlId}" placeholder="Mis: IV/a" value="${escapeHtml(p.golongan || '')}">
+      <input type="text" class="p-golongan" list="${dlId}" placeholder="Mis: IV/a" value="${escapeHtml(initGol)}">
       <datalist id="${dlId}">${opts}</datalist>
     </td>
+    <td><input type="text" class="p-pangkat" placeholder="Otomatis dari Golongan" value="${escapeHtml(initPangkat)}" readonly tabindex="-1" style="background:#f1f5f9;color:#334155;cursor:not-allowed;"></td>
     <td><input type="number" class="p-satuan" min="0" placeholder="Rp" value="${escapeHtml(p.satuan !== undefined && p.satuan !== '' ? p.satuan : defaultNominal)}"></td>
     <td class="p-tax center"><span class="badge badge-blue">0%</span></td>
     <td class="center"><button type="button" class="btn-del" style="padding:4px 7px;">✕</button></td>
   `;
-  const updateTaxBadge = () => {
-    const rate = getTaxRate(tr.querySelector('.p-pangkat').value, tr.querySelector('.p-golongan').value);
+
+  const golInp = tr.querySelector('.p-golongan');
+  const pangkatInp = tr.querySelector('.p-pangkat');
+
+  const syncGolonganAndTax = () => {
+    const golVal = golInp.value.trim();
+    pangkatInp.value = getPangkatByGolongan(golVal);
+    const rate = getTaxRate(pangkatInp.value, golVal);
     const pct = Math.round(rate * 100);
     const b = tr.querySelector('.p-tax span');
     b.textContent = pct + '%';
     b.className = 'badge ' + (pct === 15 ? 'badge-red' : pct === 5 ? 'badge-blue' : 'badge-green');
   };
-  tr.querySelector('.p-pangkat').addEventListener('input', updateTaxBadge);
-  tr.querySelector('.p-golongan').addEventListener('input', updateTaxBadge);
+
+  golInp.addEventListener('input', syncGolonganAndTax);
+  golInp.addEventListener('change', syncGolonganAndTax);
   tr.querySelector('.btn-del').onclick = () => { tr.remove(); renumberTbody(tbody); };
   tbody.appendChild(tr);
-  updateTaxBadge();
+  syncGolonganAndTax();
   renumberTbody(tbody);
 }
 
@@ -1065,8 +1100,7 @@ async function downloadGroupPesertaTemplate() {
     { header: 'No', width: 6 },
     { header: 'Nama Peserta', width: 34 },
     { header: 'Jabatan', width: 22 },
-    { header: 'Pangkat', width: 20 },
-    { header: 'Golongan', width: 13 },
+    { header: 'Golongan', width: 15 },
     { header: 'Satuan (Rp)', width: 16 }
   ];
   const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
@@ -1081,16 +1115,16 @@ async function downloadGroupPesertaTemplate() {
 
   const sampleNominal = Number(document.getElementById('grp-nominal-default')?.value || 300000);
   const samples = [
-    [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'Pembina', 'IV/a', sampleNominal],
-    [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'Penata', 'III/c', sampleNominal],
-    [3, 'Contoh Nama Ketiga, S.E', 'Anggota', 'PPPK', 'PPPK', sampleNominal]
+    [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'IV/a', sampleNominal],
+    [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'III/c', sampleNominal],
+    [3, 'Contoh Nama Ketiga, S.E', 'Anggota', 'PPPK', sampleNominal]
   ];
   samples.forEach(rowVals => {
     const r = ws.addRow(rowVals);
     r.eachCell((c, idx) => {
       c.border = thin;
-      if (idx === 1 || idx === 5) c.alignment = { horizontal: 'center' };
-      if (idx === 6) c.numFmt = '#,##0';
+      if (idx === 1 || idx === 4) c.alignment = { horizontal: 'center' };
+      if (idx === 5) c.numFmt = '#,##0';
     });
   });
 
@@ -1124,19 +1158,18 @@ async function handleGroupPesertaExcelUpload(file) {
 
     // 1. Cari baris header otomatis (cek 15 baris pertama)
     let headerRowIdx = -1;
-    let colMap = { nama: -1, jabatan: -1, pangkat: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
+    let colMap = { nama: -1, jabatan: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
 
     const maxScan = Math.min(15, ws.rowCount);
     for (let r = 1; r <= maxScan; r++) {
       const row = ws.getRow(r);
-      const found = { nama: -1, jabatan: -1, pangkat: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
+      const found = { nama: -1, jabatan: -1, golongan: -1, pangkatGol: -1, satuan: -1 };
       row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
         const h = extractExcelCellText(cell.value).toLowerCase().replace(/\s+/g, ' ');
         if (!h) return;
         if (found.nama === -1 && /\bnama\b/.test(h)) found.nama = colNumber;
         else if (found.jabatan === -1 && /jabatan|peran|tugas/.test(h)) found.jabatan = colNumber;
         else if (found.pangkatGol === -1 && /pangkat.*gol|gol.*pangkat/.test(h)) found.pangkatGol = colNumber;
-        else if (found.pangkat === -1 && /pangkat/.test(h)) found.pangkat = colNumber;
         else if (found.golongan === -1 && /golongan|\bgol\b/.test(h)) found.golongan = colNumber;
         else if (found.satuan === -1 && /satuan|nominal|honor|tarif|besaran/.test(h)) found.satuan = colNumber;
       });
@@ -1147,7 +1180,7 @@ async function handleGroupPesertaExcelUpload(file) {
       }
     }
 
-    // Fallback jika file Excel tidak memiliki baris header
+    // Fallback jika file Excel tidak memiliki baris header (No | Nama | Jabatan | Golongan | Satuan)
     let startDataRow = headerRowIdx + 1;
     if (headerRowIdx === -1) {
       startDataRow = 1;
@@ -1155,8 +1188,8 @@ async function handleGroupPesertaExcelUpload(file) {
       const c1 = extractExcelCellText(firstRow.getCell(1).value);
       const hasNoCol = /^\d+\.?$/.test(c1);
       colMap = hasNoCol
-        ? { nama: 2, jabatan: 3, pangkat: 4, golongan: 5, pangkatGol: -1, satuan: 6 }
-        : { nama: 1, jabatan: 2, pangkat: 3, golongan: 4, pangkatGol: -1, satuan: 5 };
+        ? { nama: 2, jabatan: 3, golongan: 4, pangkatGol: -1, satuan: 5 }
+        : { nama: 1, jabatan: 2, golongan: 3, pangkatGol: -1, satuan: 4 };
     }
 
     const defaultNominal = Number(document.getElementById('grp-nominal-default')?.value || 0);
@@ -1169,18 +1202,14 @@ async function handleGroupPesertaExcelUpload(file) {
       if (/^(total|jumlah|setuju dibayar|lunas dibayar|pejabat pembuat|bendahara|nip\.|no\.?)$/i.test(nama)) break;
 
       const jabatan = colMap.jabatan > 0 ? extractExcelCellText(row.getCell(colMap.jabatan).value) : '';
-      let pangkat = colMap.pangkat > 0 ? extractExcelCellText(row.getCell(colMap.pangkat).value) : '';
       let golongan = colMap.golongan > 0 ? extractExcelCellText(row.getCell(colMap.golongan).value) : '';
 
-      if (colMap.pangkatGol > 0) {
+      if (!golongan && colMap.pangkatGol > 0) {
         const pg = splitPangkatGolongan(extractExcelCellText(row.getCell(colMap.pangkatGol).value));
-        if (!pangkat) pangkat = pg.pangkat;
-        if (!golongan) golongan = pg.golongan;
-      } else if (pangkat && !golongan) {
-        const pg = splitPangkatGolongan(pangkat);
-        if (pg.golongan) { pangkat = pg.pangkat; golongan = pg.golongan; }
+        golongan = pg.golongan;
       }
 
+      const pangkat = golongan ? getPangkatByGolongan(golongan) : '';
       const satuanRaw = colMap.satuan > 0 ? parseRupiahCell(row.getCell(colMap.satuan).value) : 0;
       const satuan = satuanRaw > 0 ? satuanRaw : defaultNominal;
 
@@ -3959,20 +3988,14 @@ function generateAttendancePDF(report, days, peserta) {
       styles: { font: 'helvetica', fontSize: 9.8, cellPadding: 3.2, minCellHeight: 10.5, textColor: 20, lineColor: 60, lineWidth: 0.25 },
       headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold' },
       columnStyles: {
-        0: { cellWidth: 14, halign: 'center' },
-        1: { cellWidth: 96 },
-        2: { cellWidth: 35, halign: 'left' },
-        3: { cellWidth: 35, halign: 'left' }
-      },
-      margin: { top: 18, left: mL, right: mL, bottom: 14 },
-      didDrawPage: (data) => {
-        if (data.pageNumber > startPageForDay) {
-          doc.setFont('helvetica', 'italic');
-          doc.setFontSize(8.5);
-          doc.text(`Lanjutan Daftar Hadir — ${formatTanggalIndo(dayStr, true)}`, mL, 12);
-        }
-      }
-    });
+     0: { cellWidth: 14, halign: 'center' },
+     1: { cellWidth: 96 },
+     2: { cellWidth: 35, halign: 'left' },
+     3: { cellWidth: 35, halign: 'left' }
+   },
+   margin: { top: 15, left: mL, right: mL, bottom: 14 }
+ });
+});
   });
 
   const safeTitle = (report.judulLaporan || 'Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 50);
@@ -4206,21 +4229,14 @@ function generatePayrollPDF(meta, rows) {
     const yAfterSk = drawJustifiedBlock(doc, skText, mL, yAfterTitle + 0.8, tableW, compact ? 4.0 : 4.4);
 
     const tblOpts = {
-      showHead: 'everyPage',
-      head: headDef,
-      theme: 'grid',
-      styles: { font: 'helvetica', fontSize: compact ? 8.0 : 8.4, cellPadding: compact ? 1.6 : 2.1, textColor: 20, lineColor: 60, lineWidth: 0.22, valign: 'middle' },
-      headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold', halign: 'center' },
-      columnStyles: colStyles,
-      margin: { top: 15, left: mL, right: mR, bottom: 10 },
-      didDrawPage: (data) => {
-        if (data.pageNumber > 1) {
-          doc.setFont('helvetica', 'italic');
-          doc.setFontSize(8);
-          doc.text(`Lanjutan Daftar Pembayaran Honorarium — SK No. ${meta.nomorSk}`, mL, 10.5);
-        }
-      }
-    };
+   showHead: 'everyPage',
+   head: headDef,
+   theme: 'grid',
+   styles: { font: 'helvetica', fontSize: compact ? 8.0 : 8.4, cellPadding: compact ? 1.6 : 2.1, textColor: 20, lineColor: 60, lineWidth: 0.22, valign: 'middle' },
+   headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold', halign: 'center' },
+   columnStyles: colStyles,
+   margin: { top: 13, left: mL, right: mR, bottom: 10 }
+ };
 
     if (splitAtRowIdx === null) {
       doc.autoTable({ ...tblOpts, startY: yAfterSk + 2, body: fullBody });
