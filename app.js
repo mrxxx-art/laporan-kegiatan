@@ -1207,9 +1207,9 @@ async function downloadGroupPesertaTemplate() {
   });
 
   const samples = [
-    [1, 'Dr. Contoh Nama Pertama, M.Pd', 'Ketua', 'IV/a'],
-    [2, 'Contoh Nama Kedua, S.Kom', 'Anggota', 'III/c'],
-    [3, 'Contoh Nama Ketiga, S.E', 'Anggota', 'PPPK']
+    [1, 'Dr. Contoh : Nama Pertama, M.Pd', 'Ketua', 'IV/a'],
+    [2, 'Contoh : Nama Kedua, S.Kom', 'Anggota', 'III/c'],
+    [3, 'Contoh : Nama Ketiga', 'Anggota', 'Kosongkan Jika PPPK/Pegawai BLU']
   ];
   samples.forEach(rowVals => {
     const r = ws.addRow(rowVals);
