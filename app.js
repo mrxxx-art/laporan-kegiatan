@@ -387,6 +387,54 @@ function slugifyPathPart(text, maxLen = 40) {
   return slug || 'item';
 }
 
+function preActivateViewFromHash() {
+  const rawHash = (window.location.hash || '').replace(/^#\/?/, '');
+  const parts = rawHash.split('/').filter(Boolean).map(p => {
+    try { return decodeURIComponent(p); } catch (e) { return p; }
+  });
+  const root = (parts[0] || 'buat-laporan').toLowerCase();
+  const isAdmin = STATE.user && STATE.user.role === 'admin';
+
+  let targetView = 'buat-laporan';
+  let pageHeading = 'Buat Laporan Kegiatan';
+  let tabTitle = 'Buat Laporan';
+
+  if (root === 'daftar-laporan') {
+    targetView = 'daftar-laporan';
+    pageHeading = 'Daftar Kelompok & Laporan Kegiatan';
+    tabTitle = 'Daftar Laporan';
+  } else if (root === 'kelola-akun' && isAdmin) {
+    targetView = 'admin-users';
+    pageHeading = 'Kelola Akun & Unit Kerja (Admin)';
+    tabTitle = 'Kelola Akun & Unit';
+  } else if (root === 'log-aktivitas' && isAdmin) {
+    targetView = 'admin-logs';
+    pageHeading = 'Log Aktivitas Sistem (Admin)';
+    tabTitle = 'Log Aktivitas';
+  } else if (root === 'ganti-password') {
+    targetView = 'ganti-password';
+    pageHeading = 'Ganti Password Akun';
+    tabTitle = 'Ganti Password';
+  }
+
+  document.querySelectorAll('.view-section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
+  const targetEl = document.getElementById('view-' + targetView);
+  const navBtn = document.querySelector(`.nav-item[data-view="${targetView}"]`);
+  if (targetEl) targetEl.classList.add('active');
+  if (navBtn) navBtn.classList.add('active');
+
+  document.getElementById('page-title').textContent = pageHeading;
+  document.title = `${tabTitle} — ${APP_TITLE_BASE}`;
+
+  if (targetView === 'buat-laporan') {
+    const isStage2 = parts[1] === 'kelompok' || parts[1] === 'kegiatan';
+    showStage(isStage2 ? 2 : 1, true, false);
+  }
+
+  return targetView;
+}
+
 async function applyRouteFromHash() {
   if (!STATE.token || !STATE.user) {
     setPageMeta('Login', '#/login', true);
@@ -426,8 +474,12 @@ async function applyRouteFromHash() {
   }
 
    if (root === 'log-aktivitas') {
-    if (STATE.user.role === 'admin') switchView('admin-logs', { replaceRoute: true });
-    else switchView('buat-laporan', { replaceRoute: true });
+    if (STATE.user.role === 'admin') {
+      switchView('admin-logs', { skipRoute: true });
+      setPageMeta('Log Aktivitas', '#/log-aktivitas', true);
+    } else {
+      switchView('buat-laporan', { replaceRoute: true });
+    }
     return;
   }
 
@@ -560,17 +612,19 @@ function initAuthUI() {
 }
 
 async function enterAppShell() {
+  updateUserSidebar();
+  const initialView = preActivateViewFromHash();
   document.getElementById('login-view').classList.add('hidden');
   document.getElementById('app-shell').classList.remove('hidden');
-  updateUserSidebar();
   startIdleWatcher();
   preloadCoverLogo();
-  showStage(1, true, false);
+
   await Promise.all([
     loadUnitsList(true),
     loadGroupsList(true),
     loadReportsList(true),
-    STATE.user.role === 'admin' ? loadUsersList(true) : Promise.resolve()
+    STATE.user.role === 'admin' ? loadUsersList(true) : Promise.resolve(),
+    (initialView === 'admin-logs' && STATE.user.role === 'admin') ? loadActivityLogs(false) : Promise.resolve()
   ]);
   resetGroupForm();
   await applyRouteFromHash();
