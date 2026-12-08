@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=4.2">
+  <link rel="stylesheet" href="styles.css?v=4.3">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -114,9 +114,9 @@
           </div>
           <div class="step-arrow">➜</div>
           <div class="step-pill" id="step-pill-2">
-            <span class="step-num">2</span>
-            <span>Tambah Kegiatan Manual atau Upload PDF Otomatis</span>
-          </div>
+         <span class="step-num">2</span>
+         <span>Tambah Kegiatan Manual atau Upload Excel Otomatis</span>
+       </div>
         </div>
 
         <!-- ===== TAHAP 1: KELOMPOK LAPORAN ===== -->
@@ -276,39 +276,42 @@
             </div>
           </div>
 
-          <!-- PANEL UPLOAD PDF MULTI-LAPORAN OTOMATIS -->
-          <div class="card card-3d pdf-import-card">
-            <div class="card-header">
-              <h3>🤖 Import Laporan Otomatis dari File PDF (Bisa 1 atau Banyak Laporan Sekaligus)</h3>
-              <span class="chip">Contoh: Upload 1 PDF berisi Laporan 1–10 ➜ otomatis jadi 10 laporan utuh</span>
-            </div>
-            <div class="upload-zone upload-zone-smart">
-              <input type="file" id="input-pdf-auto-import" accept=".pdf,application/pdf">
-              <p>Pilih file <b>PDF</b> berformat Bab I–IV (termasuk multi-laporan dalam satu PDF). Sistem otomatis membaca judul, Latar Belakang, Dasar, Tujuan, Manfaat, Sasaran, Waktu/Tempat, Diagram Alur, Kegiatan, Konseptual, Hasil, Kesimpulan &amp; Rekomendasi, serta mewarisi data SK, PPK, Bendahara &amp; Peserta dari kelompok aktif.</p>
-            </div>
-            <div id="pdf-import-preview" class="hidden">
-              <div class="import-preview-bar">
-                <b id="pdf-import-summary">Terdeteksi 0 laporan</b>
-                <div class="inline-controls">
-                  <button type="button" class="btn btn-sm btn-outline" id="btn-cancel-pdf-import">Batal</button>
-                  <button type="button" class="btn btn-success" id="btn-confirm-pdf-import">🚀 Simpan Semua Laporan ke Kelompok Ini</button>
-                </div>
-              </div>
-              <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
-                <table class="data-table compact-table">
-                  <thead>
-                    <tr>
-                      <th style="width:40px">No</th>
-                      <th>Judul Laporan Terbaca</th>
-                      <th>Tanggal &amp; Lokasi</th>
-                      <th>Kelengkapan Bagian</th>
-                    </tr>
-                  </thead>
-                  <tbody id="pdf-import-tbody"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
+<!-- PANEL UPLOAD EXCEL MULTI-LAPORAN OTOMATIS -->
+       <div class="card card-3d pdf-import-card">
+         <div class="card-header">
+           <h3>📊 Import Laporan Otomatis dari File Excel (Bisa 1 atau Banyak Laporan Sekaligus)</h3>
+           <div class="inline-controls">
+             <button type="button" class="btn btn-sm btn-outline" id="btn-dl-report-excel-template">📥 Download Template Excel</button>
+             <span class="chip">Isi template Excel ➜ upload ➜ langsung jadi laporan siap cetak</span>
+           </div>
+         </div>
+         <div class="upload-zone upload-zone-smart">
+           <input type="file" id="input-excel-auto-import" accept=".xlsx">
+           <p>Unduh <b>Template Excel</b> di atas, isi 1 atau banyak kegiatan (1 baris = 1 laporan lengkap Bab I–IV), lalu unggah file <b>.xlsx</b> di sini. Data SK, PPK, Bendahara &amp; Peserta otomatis diwarisi dari kelompok aktif.</p>
+         </div>
+         <div id="excel-import-preview" class="hidden">
+           <div class="import-preview-bar">
+             <b id="excel-import-summary">Terdeteksi 0 laporan</b>
+             <div class="inline-controls">
+               <button type="button" class="btn btn-sm btn-outline" id="btn-cancel-excel-import">Batal</button>
+               <button type="button" class="btn btn-success" id="btn-confirm-excel-import">🚀 Simpan Semua Laporan ke Kelompok Ini</button>
+             </div>
+           </div>
+           <div class="table-responsive" style="max-height:300px;overflow-y:auto;">
+             <table class="data-table compact-table">
+               <thead>
+                 <tr>
+                   <th style="width:40px">No</th>
+                   <th>Judul Laporan Terbaca</th>
+                   <th>Tanggal &amp; Lokasi</th>
+                   <th>Kelengkapan Bagian</th>
+                 </tr>
+               </thead>
+               <tbody id="excel-import-tbody"></tbody>
+             </table>
+           </div>
+         </div>
+       </div>
 
           <!-- TOOLBAR EDITOR KEGIATAN MANUAL -->
           <div class="editor-toolbar">
@@ -668,13 +671,14 @@
                     <th style="width:42px">No</th>
                     <th>Judul Kegiatan &amp; Tanggal Pelaksanaan</th>
                     <th>Pembuat</th>
+                    <th style="min-width:215px">Keterangan</th>
                     <th>Cetak Laporan</th>
                     <th>Daftar Hadir &amp; Bayar</th>
                     <th>Aksi</th>
                   </tr>
                 </thead>
                 <tbody id="reports-tbody">
-                  <tr><td colspan="7" class="center muted">Memuat data kegiatan...</td></tr>
+                  <tr><td colspan="8" class="center muted">Memuat data kegiatan...</td></tr>
                 </tbody>
               </table>
             </div>
@@ -903,6 +907,43 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.11" defer></script>
+  <!-- MODAL KUNCI & AKSES EDIT KEGIATAN -->
+  <div id="modal-report-lock" class="overlay hidden">
+    <div class="modal-card card-3d">
+      <div class="card-header">
+        <div>
+          <h3>🔒 Pengaturan Kunci &amp; Akses Edit Kegiatan</h3>
+          <small class="muted" id="lock-modal-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-lock-modal">✕</button>
+      </div>
+
+      <div class="lock-toggle-box">
+        <label class="lock-switch-row">
+          <input type="checkbox" id="lock-toggle-checkbox" class="bulk-checkbox">
+          <div>
+            <strong>Kunci Tombol Edit Kegiatan Ini</strong>
+            <small class="muted" style="display:block;">Jika diaktifkan, pengguna lain tidak dapat membuka tombol Edit kecuali yang Anda beri akses di bawah.</small>
+          </div>
+        </label>
+      </div>
+
+      <div id="lock-colleagues-section" class="sub-block" style="margin-top:12px;">
+        <div class="sub-header">
+          <label>👥 Beri Akses Edit ke Teman Satu Unit Kerja <small class="muted">(Opsional)</small></label>
+        </div>
+        <div id="lock-colleagues-list" class="check-pills">
+          <small class="muted">Memuat daftar rekan satu unit kerja...</small>
+        </div>
+      </div>
+
+      <div class="form-footer-bar" style="gap:8px;margin-top:16px;">
+        <button type="button" class="btn btn-outline" id="btn-cancel-lock-modal">Batal</button>
+        <button type="button" class="btn btn-primary" id="btn-save-lock-settings">💾 Simpan Pengaturan</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=4.12" defer></script>
 </body>
 </html>
