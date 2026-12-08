@@ -35,7 +35,8 @@ const STATE = {
   grpSkMedia: [],
   skMedia: [],
   lampiranMedia: [],
-  pendingPdfImport: [],
+  pendingExcelImport: [],
+  lockModalReport: null,
   idleInterval: null,
   isSyncingRoute: false,
   lastHandledHash: ''
@@ -263,15 +264,15 @@ function formatDateTimeIndo(isoStr) {
   return `${tgl}, ${jam}`;
 }
 
-function logClientActivity(logAction, targetType, targetId, targetName, details) {
-  if (!STATE.token) return;
-  apiCall('logActivity', {
+function logClientActivity(logAction, targetType, targetId, targetName, details, extra = {}) {
+  if (!STATE.token) return Promise.resolve();
+  return apiCall('logActivity', Object.assign({
     logAction,
     targetType,
     targetId: String(targetId || ''),
     targetName: String(targetName || ''),
     details: String(details || '')
-  }, true).catch(() => {});
+  }, extra || {}), true).catch(() => {});
 }
 
 function toRoman(num) {
@@ -598,6 +599,7 @@ STATE.selectedReportGroupKey = null;
 STATE.selectedReportIds.clear();
   STATE.editGroupReturnTo = null;
   STATE.participantMatrix = null;
+   STATE.lockModalReport = null;
   STATE.reportsCache = [];
   STATE.groupsCache = [];
   STATE.logsCache = [];
@@ -1743,7 +1745,7 @@ async function ensureMediaDataUrls(mediaRefs) {
   }
 }
 
-// ==================== SMART IMPORT PDF MULTI-LAPORAN ====================
+// ==================== SMART IMPORT EXCEL MULTI-LAPORAN + TEMPLATE ====================
 function parseIndoDateFromText(s) {
   const m = String(s || '').match(/(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)\s+(\d{4})/i);
   if (!m) return '';
@@ -1752,380 +1754,355 @@ function parseIndoDateFromText(s) {
   return `${m[3]}-${mo}-${d}`;
 }
 
-function joinSmartText(a, b) {
-  if (!a) return b;
-  if (!b) return a;
-  if (a.endsWith('-') && !a.endsWith(' -')) return a + b;
-  return a + ' ' + b;
-}
-
-function cleanPdfArtifacts(str) {
-  return String(str || '')
-    .replace(/\$\(m\^\{2\}\)\$/g, 'm²')
-    .replace(/\$m\^\{2\}\$/g, 'm²')
-    .replace(/\$\(T-2\)\$/g, '(T-2)')
-    .replace(/\$601\s*\+\s*985\s*\+\s*138\$/g, '601 + 985 + 138')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-async function extractStructuredLinesFromPdf(file) {
-  if (!window.pdfjsLib) throw new Error('Library PDF.js belum termuat.');
-  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-
-  const objUrl = URL.createObjectURL(file);
-  const allLines = [];
-  try {
-    const pdf = await pdfjsLib.getDocument(objUrl).promise;
-    for (let p = 1; p <= pdf.numPages; p++) {
-      setLoading(true, `Membaca struktur PDF halaman ${p}/${pdf.numPages}...`, Math.round((p / pdf.numPages) * 85));
-      const page = await pdf.getPage(p);
-      const vp = page.getViewport({ scale: 1 });
-      try { await page.getOperatorList(); } catch (e) {}
-      const tc = await page.getTextContent();
-      const styles = tc.styles || {};
-
-      const spans = [];
-      for (const item of tc.items) {
-        if (!item.str || !item.str.trim()) continue;
-        const t = pdfjsLib.Util.transform(vp.transform, item.transform);
-        const x = Math.round(t[4] * 10) / 10;
-        const y = Math.round(t[5] * 10) / 10;
-        const size = Math.round(Math.hypot(t[0], t[1]) * 10) / 10;
-
-        let isBold = false;
-        try {
-          if (page.commonObjs && page.commonObjs.has(item.fontName)) {
-            const fObj = page.commonObjs.get(item.fontName);
-            if (fObj && fObj.name && /bold|black|heavy|semibold|demi/i.test(fObj.name)) isBold = true;
-          }
-        } catch (e) {}
-        if (!isBold && styles[item.fontName] && /bold/i.test(styles[item.fontName].fontFamily || '')) {
-          isBold = true;
-        }
-        spans.push({ page: p, x, y, size, bold: isBold, text: item.str });
-      }
-
-      spans.sort((a, b) => (a.y - b.y) || (a.x - b.x));
-      const pageLines = [];
-      for (const sp of spans) {
-        if (pageLines.length && Math.abs(pageLines[pageLines.length - 1].y - sp.y) <= 3.5) {
-          pageLines[pageLines.length - 1].spans.push(sp);
-        } else {
-          pageLines.push({ page: p, y: sp.y, spans: [sp] });
-        }
-      }
-
-      for (const ln of pageLines) {
-        ln.spans.sort((a, b) => a.x - b.x);
-        let txt = '';
-        for (let i = 0; i < ln.spans.length; i++) {
-          const cur = ln.spans[i].text;
-          if (i > 0) {
-            const needSpace = !txt.endsWith(' ') && !cur.startsWith(' ') && !/^[,.;:)\]]/.test(cur) && !/[\(\[]$/.test(txt);
-            if (needSpace) txt += ' ';
-          }
-          txt += cur;
-        }
-        const cleaned = cleanPdfArtifacts(txt);
-        const xMin = ln.spans[0].x;
-        if (!cleaned || xMin < 10 || /^[\)\(\.\,\;\:\-\—]+$/.test(cleaned)) continue;
-        allLines.push({
-          page: p,
-          y: ln.y,
-          xMin,
-          spans: ln.spans,
-          text: cleaned,
-          firstBold: ln.spans[0].bold,
-          allBold: ln.spans.every(s => !s.text.trim() || s.bold),
-          size: Math.max(...ln.spans.map(s => s.size))
-        });
-      }
-    }
-  } finally {
-    URL.revokeObjectURL(objUrl);
+function parseExcelFlexibleDate(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return `${val.getFullYear()}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
   }
+  if (typeof val === 'object' && val.result !== undefined) {
+    return parseExcelFlexibleDate(val.result);
+  }
+  if (typeof val === 'number' && val > 20000 && val < 80000) {
+    const dt = new Date(Math.round((val - 25569) * 86400 * 1000));
+    if (!isNaN(dt.getTime())) {
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+    }
+  }
+  const str = extractExcelCellText(val);
+  if (!str) return '';
+  const indo = parseIndoDateFromText(str);
+  if (indo) return indo;
+  return normalizeIsoDate(str);
+}
 
-  const headingXs = allLines
-    .filter(l => /^(BAB\s+)?(I|II|III|IV)\.\s+|^[A-E]\.\s+/i.test(l.text))
-    .map(l => l.xMin);
-  const baseX = headingXs.length ? Math.min(...headingXs) : Math.min(...allLines.map(l => l.xMin));
+function parseMultilineListFromCell(text) {
+  return String(text || '')
+    .split(/\r?\n+/)
+    .map(l => l.replace(/^(\d+[\.\)]|[•\-–—\*])\s*/, '').trim())
+    .filter(Boolean);
+}
 
-  const dys = [];
-  for (let i = 0; i < allLines.length; i++) {
-    if (i > 0 && allLines[i - 1].page === allLines[i].page) {
-      allLines[i].dy = Math.round((allLines[i].y - allLines[i - 1].y) * 10) / 10;
-      if (allLines[i].dy > 5 && allLines[i].dy < 35) dys.push(allLines[i].dy);
+function parseDiagramFromExcelCell(text) {
+  const lines = String(text || '')
+    .split(/\r?\n+/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const items = lines.map(ln => {
+    const clean = ln.replace(/^\d+[\.\)]\s*/, '').trim();
+    const pipeIdx = clean.indexOf('|');
+    if (pipeIdx !== -1) {
+      return {
+        judul: clean.slice(0, pipeIdx).trim(),
+        deskripsi: clean.slice(pipeIdx + 1).trim(),
+        arrow: 'down'
+      };
+    }
+    const dashMatch = clean.match(/^(.+?)\s+[—–\-]\s+(.+)$/);
+    if (dashMatch) {
+      return { judul: dashMatch[1].trim(), deskripsi: dashMatch[2].trim(), arrow: 'down' };
+    }
+    return { judul: clean, deskripsi: '', arrow: 'down' };
+  }).filter(it => it.judul || it.deskripsi);
+
+  if (items.length) items[items.length - 1].arrow = 'none';
+  return items;
+}
+
+function parseBlocksFromExcelCell(text) {
+  const lines = String(text || '')
+    .split(/\r?\n+/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const blocks = [];
+
+  lines.forEach(ln => {
+    const pipeIdx = ln.indexOf('|');
+    if (pipeIdx !== -1) {
+      const judul = ln.slice(0, pipeIdx).replace(/^\d+[\.\)]\s*/, '').trim();
+      const rhs = ln.slice(pipeIdx + 1).trim();
+      const subItems = rhs
+        ? rhs.split(/\s*;\s*/).map(s => s.replace(/^[•\-–—]\s*/, '').trim()).filter(Boolean)
+        : [];
+      blocks.push({ judul, subItems });
+    } else if (/^[•\-–—\*]\s+/.test(ln) && blocks.length) {
+      blocks[blocks.length - 1].subItems.push(ln.replace(/^[•\-–—\*]\s+/, '').trim());
     } else {
-      allLines[i].dy = 0;
-    }
-    allLines[i].dx = Math.round((allLines[i].xMin - baseX) * 10) / 10;
-  }
-  dys.sort((a, b) => a - b);
-  const normalLineStep = dys.length ? dys[Math.floor(dys.length * 0.35)] : 15;
-  return { lines: allLines, normalLineStep };
-}
-
-function splitBoldPrefix(lineObj) {
-  let boldPart = '', restPart = '', seenNonBold = false;
-  for (const sp of lineObj.spans) {
-    if (!seenNonBold && sp.bold) {
-      boldPart += (boldPart && !boldPart.endsWith(' ') && !sp.text.startsWith(' ') ? ' ' : '') + sp.text;
-    } else {
-      seenNonBold = true;
-      restPart += (restPart && !restPart.endsWith(' ') && !sp.text.startsWith(' ') ? ' ' : '') + sp.text;
-    }
-  }
-  boldPart = cleanPdfArtifacts(boldPart);
-  restPart = cleanPdfArtifacts(restPart).replace(/^[—–\-:]+\s*/, '').trim();
-  if (boldPart && restPart) return { judul: boldPart, desc: restPart };
-
-  const m = lineObj.text.match(/^(.+?)\s+[—–\-]\s+(.+)$/);
-  if (m) return { judul: m[1].trim(), desc: m[2].trim() };
-
-  const mTahap = lineObj.text.match(/^(TAHAP\s+[A-Z0-9&\/\-\s]{3,}?)\s+([A-Z][a-z].+)$/);
-  if (mTahap) return { judul: mTahap[1].trim(), desc: mTahap[2].trim() };
-
-  return { judul: lineObj.text, desc: '' };
-}
-
-function parseSinglePdfChunk(chunk, normalLineStep, activeGroup) {
-  const paraGap = Math.max(normalLineStep * 1.32, normalLineStep + 5);
-  const listGap = Math.max(normalLineStep * 1.28, normalLineStep + 4);
-  const cleanUnit = normKey(activeGroup.unitKerja) === 'administrator pusat' ? '' : (activeGroup.unitKerja || (STATE.user.role === 'admin' ? '' : STATE.user.unitKerja) || '');
-
-  const rep = {
-    headerLabel: chunk[0].text,
-    groupId: activeGroup.id,
-    unitKerja: cleanUnit,
-    nomorSk: activeGroup.nomorSk || '',
-    tanggalSk: normalizeIsoDate(activeGroup.tanggalSk),
-    judulSk: activeGroup.judulSk || '',
-    skFiles: (activeGroup.skFiles || []).map(f => ({ fileId: f.fileId, name: f.name })),
-    nominalDefault: Number(activeGroup.nominalDefault || 0),
-    namaPpk: activeGroup.namaPpk || '',
-    nipPpk: activeGroup.nipPpk || '',
-    namaBendahara: activeGroup.namaBendahara || '',
-    nipBendahara: activeGroup.nipBendahara || '',
-    peserta: (activeGroup.peserta || []).map(p => ({ ...p })),
-    sharedUnits: activeGroup.sharedUnits || [],
-    sharedUsers: activeGroup.sharedUsers || [],
-    judulLaporan: '',
-    latarBelakang: '',
-    dasarIntro: '', dasarKegiatan: [],
-    tujuanIntro: '', tujuanKegiatan: [],
-    manfaatIntro: '', manfaatKegiatan: [],
-    sasaranIntro: '', sasaranKegiatan: [],
-    waktuTempat: [],
-    diagramLayout: 'vertical',
-    diagramAlur: [],
-    kegiatanIntro: '', kegiatanDilaksanakan: [],
-    konseptualIntro: '', konseptual: [],
-    hasilKegiatan: [],
-    kesimpulan: '',
-    rekomendasiIntro: '', rekomendasiKebijakan: [],
-    lampiranFiles: []
-  };
-
-  let curSec = 'TITLE';
-  const sec = {};
-  const push = (k, l) => { (sec[k] = sec[k] || []).push(l); };
-
-  const startIdx = /^LAPORAN KEGIATAN\s*\d*/i.test(chunk[0].text) ? 1 : 0;
-  for (let i = startIdx; i < chunk.length; i++) {
-    const l = chunk[i];
-    const t = l.text;
-    if (/^(BAB\s+)?I\.\s*PENDAHULUAN$/i.test(t)) { curSec = 'BAB1'; continue; }
-    if (/^(BAB\s+)?II\.\s*PELAKSANAAN KEGIATAN$/i.test(t)) { curSec = 'BAB2'; continue; }
-    if (/^(BAB\s+)?III\.\s*HASIL PELAKSANAAN KEGIATAN$/i.test(t)) { curSec = 'BAB3'; continue; }
-    if (/^(BAB\s+)?IV\.\s*PENUTUP$/i.test(t)) { curSec = 'BAB4'; continue; }
-    if (/^[A-E]\.\s*Latar Belakang$/i.test(t)) { curSec = 'LATAR'; continue; }
-    if (/^[A-E]\.\s*Dasar Kegiatan$/i.test(t)) { curSec = 'DASAR'; continue; }
-    if (/^[A-E]\.\s*Tujuan Kegiatan$/i.test(t)) { curSec = 'TUJUAN'; continue; }
-    if (/^[A-E]\.\s*Manfaat Kegiatan$/i.test(t)) { curSec = 'MANFAAT'; continue; }
-    if (/^[A-E]\.\s*Sasaran Kegiatan$/i.test(t)) { curSec = 'SASARAN'; continue; }
-    if (/^[A-E]\.\s*Waktu dan Tempat/i.test(t)) { curSec = 'WAKTU'; continue; }
-    if (/^[A-E]\.\s*(Alur|Diagram Alur)/i.test(t)) { curSec = 'ALUR'; continue; }
-    if (/^[A-E]\.\s*Kegiatan Yang Dilaksanakan$/i.test(t)) { curSec = 'KEGIATAN'; continue; }
-    if (/^[A-E]\.\s*Konseptual$/i.test(t)) { curSec = 'KONSEPTUAL'; continue; }
-    if (/^[A-E]\.\s*Hasil Kegiatan$/i.test(t)) { curSec = 'HASIL'; continue; }
-    if (/^[A-E]\.\s*Kesimpulan$/i.test(t)) { curSec = 'KESIMPULAN'; continue; }
-    if (/^[A-E]\.\s*Rekomendasi Kebijakan$/i.test(t)) { curSec = 'REKOMENDASI'; continue; }
-    push(curSec, l);
-  }
-
-  rep.judulLaporan = (sec.TITLE || []).map(l => l.text).join(' ').replace(/\s+/g, ' ').trim();
-
-  const parseParas = (ls) => {
-    const paras = [];
-    (ls || []).forEach((l, idx) => {
-      if (idx === 0 || l.dy >= paraGap) paras.push(l.text);
-      else paras[paras.length - 1] = joinSmartText(paras[paras.length - 1], l.text);
-    });
-    return paras.join('\n\n');
-  };
-
-  rep.latarBelakang = parseParas(sec.LATAR);
-  rep.kesimpulan = parseParas(sec.KESIMPULAN);
-
-  const parseIntroList = (ls) => {
-    const introLines = [], itemLines = [];
-    (ls || []).forEach(l => {
-      if (!itemLines.length && l.dx < 18 && !/^\d+\.\s/.test(l.text)) introLines.push(l);
-      else itemLines.push(l);
-    });
-    const intro = introLines.map(l => l.text).join(' ').trim();
-    const items = [];
-    itemLines.forEach((l, idx) => {
-      const txt = l.text.replace(/^(\d+\.|[•\-–—])\s*/, '').trim();
-      let isNew = (idx === 0) || (l.dy >= listGap) || /^\d+\.\s/.test(l.text);
-      if (!isNew && l.dy === 0 && items.length && /\.$/.test(items[items.length - 1])) isNew = true;
-      if (isNew) items.push(txt);
-      else items[items.length - 1] = joinSmartText(items[items.length - 1], txt);
-    });
-    if (!items.length && intro) return { intro: '', items: [intro] };
-    return { intro, items };
-  };
-
-  ({ intro: rep.dasarIntro, items: rep.dasarKegiatan } = parseIntroList(sec.DASAR));
-  ({ intro: rep.tujuanIntro, items: rep.tujuanKegiatan } = parseIntroList(sec.TUJUAN));
-  ({ intro: rep.manfaatIntro, items: rep.manfaatKegiatan } = parseIntroList(sec.MANFAAT));
-  ({ intro: rep.sasaranIntro, items: rep.sasaranKegiatan } = parseIntroList(sec.SASARAN));
-  ({ intro: rep.rekomendasiIntro, items: rep.rekomendasiKebijakan } = parseIntroList(sec.REKOMENDASI));
-
-  let tglStr = '', lokStr = '', wMode = '';
-  (sec.WAKTU || []).forEach(l => {
-    const t = l.text;
-    if (/^(•|\*|\-)?\s*Hari\s*\/\s*Tanggal/i.test(t)) {
-      wMode = 'TGL';
-      tglStr = t.replace(/^(•|\*|\-)?\s*Hari\s*\/\s*Tanggal\s*:?\s*/i, '').trim();
-    } else if (/^(•|\*|\-)?\s*(Lokasi|Tempat)/i.test(t)) {
-      wMode = 'LOK';
-      lokStr = t.replace(/^(•|\*|\-)?\s*(Lokasi|Tempat)\s*:?\s*/i, '').trim();
-    } else if (wMode === 'LOK') {
-      lokStr = joinSmartText(lokStr, t);
-    } else if (wMode === 'TGL') {
-      tglStr = joinSmartText(tglStr, t);
+      const clean = ln.replace(/^\d+[\.\)]\s*/, '').trim();
+      blocks.push({ judul: clean, subItems: [] });
     }
   });
-  const tglParts = tglStr.split(/\bs\.?d\.?\b/i);
-  const t1 = parseIndoDateFromText(tglParts[0] || '');
-  const t2 = tglParts.length > 1 ? parseIndoDateFromText(tglParts[1]) : '';
-  if (t1 || lokStr) {
-    rep.waktuTempat.push({ subKegiatan: '', tanggalMulai: t1, tanggalSelesai: t2, tempat: lokStr });
-  }
-
-  const alurItems = [];
-  (sec.ALUR || []).forEach((l, idx) => {
-    const startsTahap = /^TAHAP\b/i.test(l.text);
-    const isNew = (idx === 0) || startsTahap || (l.firstBold && (l.dy >= listGap || l.dy === 0));
-    if (isNew) {
-      const sp = splitBoldPrefix(l);
-      alurItems.push({ judul: sp.judul, deskripsi: sp.desc, arrow: 'down' });
-    } else if (alurItems.length) {
-      alurItems[alurItems.length - 1].deskripsi = joinSmartText(alurItems[alurItems.length - 1].deskripsi, l.text);
-    }
-  });
-  if (alurItems.length) alurItems[alurItems.length - 1].arrow = 'none';
-  rep.diagramAlur = alurItems;
-
-  const parseBlocks = (ls) => {
-    const introLines = [], bodyLines = [];
-    (ls || []).forEach(l => {
-      if (!bodyLines.length && l.dx < 18) introLines.push(l);
-      else bodyLines.push(l);
-    });
-    const intro = introLines.map(l => l.text).join(' ').trim();
-    const blocks = [];
-
-    bodyLines.forEach(l => {
-      const isLevel1 = l.dx < 60;
-      const hasInlineDash = /\s+[—–\-]\s+/.test(l.text);
-
-      if (isLevel1 && ((l.firstBold && !l.allBold) || hasInlineDash)) {
-        const sp = splitBoldPrefix(l);
-        blocks.push({ judul: sp.judul, subItems: sp.desc ? [sp.desc] : [] });
-      } else if (isLevel1 && l.allBold) {
-        if (blocks.length && !blocks[blocks.length - 1].subItems.length && l.dy > 0 && l.dy < listGap) {
-          blocks[blocks.length - 1].judul = joinSmartText(blocks[blocks.length - 1].judul, l.text);
-        } else {
-          blocks.push({ judul: l.text.replace(/^\d+\.\s*/, ''), subItems: [] });
-        }
-      } else if (isLevel1 && !l.firstBold && blocks.length && blocks[blocks.length - 1].subItems.length) {
-        blocks[blocks.length - 1].subItems[blocks[blocks.length - 1].subItems.length - 1] =
-          joinSmartText(blocks[blocks.length - 1].subItems[blocks[blocks.length - 1].subItems.length - 1], l.text);
-      } else {
-        if (!blocks.length) blocks.push({ judul: '', subItems: [] });
-        const txt = l.text.replace(/^[•\-–—]\s*/, '').trim();
-        let isNewSub = (!blocks[blocks.length - 1].subItems.length) || (l.dy >= listGap);
-        if (!isNewSub && l.dy === 0 && /\.$/.test(blocks[blocks.length - 1].subItems[blocks[blocks.length - 1].subItems.length - 1])) {
-          isNewSub = true;
-        }
-        if (isNewSub) blocks[blocks.length - 1].subItems.push(txt);
-        else {
-          const arr = blocks[blocks.length - 1].subItems;
-          arr[arr.length - 1] = joinSmartText(arr[arr.length - 1], txt);
-        }
-      }
-    });
-    return { intro, blocks };
-  };
-
-  ({ intro: rep.kegiatanIntro, blocks: rep.kegiatanDilaksanakan } = parseBlocks(sec.KEGIATAN));
-  ({ intro: rep.konseptualIntro, blocks: rep.konseptual } = parseBlocks(sec.KONSEPTUAL));
-  ({ blocks: rep.hasilKegiatan } = parseBlocks(sec.HASIL));
-
-  return rep;
+  return blocks;
 }
 
-async function handlePdfAutoImport(file) {
+async function downloadReportExcelTemplate() {
+  if (!window.ExcelJS) return showToast('Library Excel belum termuat. Refresh halaman.', 'error');
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Data_Laporan');
+  const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+
+  const cols = [
+    { header: 'Judul Laporan *', width: 34 },
+    { header: 'Tanggal Mulai (YYYY-MM-DD) *', width: 22 },
+    { header: 'Tanggal Selesai (Opsional)', width: 20 },
+    { header: 'Lokasi / Tempat *', width: 28 },
+    { header: 'Nama Sesi / Sub-Kegiatan (Opsional)', width: 24 },
+    { header: 'Latar Belakang', width: 42 },
+    { header: 'Pengantar Dasar (Opsional)', width: 28 },
+    { header: 'Dasar Kegiatan (1 poin/baris)', width: 38 },
+    { header: 'Pengantar Tujuan (Opsional)', width: 28 },
+    { header: 'Tujuan Kegiatan (1 poin/baris)', width: 38 },
+    { header: 'Pengantar Manfaat (Opsional)', width: 28 },
+    { header: 'Manfaat Kegiatan (1 poin/baris)', width: 38 },
+    { header: 'Pengantar Sasaran (Opsional)', width: 28 },
+    { header: 'Sasaran Kegiatan (1 poin/baris)', width: 36 },
+    { header: 'Tata Letak Diagram (vertical/zigzag)', width: 22 },
+    { header: 'Diagram Alur (Judul | Deskripsi per baris)', width: 42 },
+    { header: 'Pengantar Kegiatan (Opsional)', width: 28 },
+    { header: 'Kegiatan Dilaksanakan (Judul | Poin1 ; Poin2)', width: 44 },
+    { header: 'Pengantar Konseptual (Opsional)', width: 28 },
+    { header: 'Konseptual (Judul | Uraian1 ; Uraian2)', width: 44 },
+    { header: 'Hasil Kegiatan (Judul | Hasil1 ; Hasil2)', width: 44 },
+    { header: 'Kesimpulan', width: 42 },
+    { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
+    { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 }
+  ];
+  ws.columns = cols;
+
+  const head = ws.getRow(1);
+  head.height = 30;
+  head.eachCell(c => {
+    c.font = { bold: true, size: 10 };
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+    c.border = thin;
+  });
+
+  const sampleRow = [
+    'Contoh: Pendataan dan Inventarisasi Aset Bulan Juli',
+    '2026-07-15',
+    '2026-07-16',
+    'Kantor Pusat Universitas Negeri Manado',
+    '',
+    'Paragraf pertama latar belakang kegiatan.\n\nParagraf kedua latar belakang kegiatan (gunakan Alt+Enter untuk paragraf baru).',
+    'Pelaksanaan kegiatan ini didasarkan pada :',
+    'Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.\nSurat Keputusan Rektor Universitas Negeri Manado.',
+    'Pelaksanaan kegiatan ini bertujuan untuk :',
+    'Memastikan ketertiban administrasi pengelolaan aset.\nMenyusun dokumentasi hasil kegiatan secara akurat.',
+    'Kegiatan ini memberikan manfaat sebagai berikut :',
+    'Tersedianya data aset yang valid dan mutakhir.\nMempermudah proses pelaporan semesteran.',
+    'Sasaran kegiatan ini meliputi :',
+    'Seluruh unit pengelola barang di lingkungan universitas.\nOperator aplikasi terkait.',
+    'vertical',
+    'TAHAP PERSIAPAN | Koordinasi tim dan penyiapan berkas kerja\nTAHAP PELAKSANAAN | Pemeriksaan fisik dan pencocokan data\nTAHAP PELAPORAN | Penyusunan dan verifikasi berita acara',
+    'Adapun rangkaian kegiatan yang dilaksanakan meliputi :',
+    'Persiapan Administrasi | Menyusun jadwal kerja ; Menyiapkan daftar inventaris\nVerifikasi Lapangan | Mencocokkan kondisi fisik aset ; Mendokumentasikan barang',
+    'Landasan konseptual pelaksanaan kegiatan ini mencakup :',
+    'Tertib Administrasi | Setiap pencatatan harus didukung dokumen sah\nTertib Fisik | Keberadaan barang dipastikan sesuai lokasi',
+    'Rekapitulasi Data | Seluruh 54 unit aset telah diverifikasi ; Berita acara ditandatangani\nTindak Lanjut | Data diperbarui pada sistem pencatatan',
+    'Kegiatan telah terlaksana dengan lancar dan seluruh target pendataan berhasil dicapai tepat waktu.',
+    'Rekomendasi kebijakan yang disarankan adalah :',
+    'Melaksanakan pemutakhiran data secara berkala setiap bulan.\nMeningkatkan koordinasi antar pengelola unit.'
+  ];
+  const r2 = ws.addRow(sampleRow);
+  r2.eachCell(c => {
+    c.alignment = { vertical: 'top', wrapText: true };
+    c.border = thin;
+  });
+  ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+  // Sheet 2: Petunjuk Pengisian
+  const wsHelp = wb.addWorksheet('Petunjuk_Pengisian');
+  wsHelp.columns = [{ header: 'Aturan Pengisian Template Import Laporan Kegiatan', width: 92 }];
+  wsHelp.getRow(1).font = { bold: true, size: 11 };
+  [
+    '1. Isi data laporan pada sheet "Data_Laporan". Satu baris mewakili 1 laporan kegiatan utuh (bisa isi 1 atau banyak baris sekaligus).',
+    '2. Hapus baris contoh (baris ke-2) sebelum mengunggah, atau timpa langsung dengan data kegiatan Anda.',
+    '3. Kolom bertanda (*) wajib diisi agar laporan siap dicetak (Judul Laporan, Tanggal Mulai, Lokasi/Tempat).',
+    '4. Format tanggal disarankan YYYY-MM-DD (misal: 2026-07-15) atau tanggal Excel biasa.',
+    '5. Untuk kolom berpoin (Dasar, Tujuan, Manfaat, Sasaran, Rekomendasi), pisahkan antar poin menggunakan baris baru (Alt + Enter).',
+    '6. Untuk kolom Diagram Alur, tulis tiap tahap pada baris baru dengan format: JUDUL TAHAP | Deskripsi singkat tahap.',
+    '7. Untuk kolom Bab III (Kegiatan Dilaksanakan, Konseptual, Hasil Kegiatan), tulis 1 sub-bagian per baris dengan format: Judul Sub-Bagian | Rincian 1 ; Rincian 2',
+    '8. Data SK, PPK, Bendahara, Nominal Default, dan Daftar Peserta tidak perlu diisi di Excel ini karena otomatis diambil dari Kelompok Aktif.'
+  ].forEach(txt => {
+    const r = wsHelp.addRow([txt]);
+    r.getCell(1).alignment = { wrapText: true };
+  });
+
+  const buf = await wb.xlsx.writeBuffer();
+  downloadBlob(
+    new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    'Template_Import_Laporan_Kegiatan.xlsx'
+  );
+  showToast('Template Excel Laporan Kegiatan berhasil diunduh.', 'success');
+}
+
+async function handleExcelAutoImport(file) {
   if (!file) return;
-  if (!STATE.activeGroup) return showToast('Pilih atau buat Kelompok Laporan terlebih dahulu.', 'warn');
-  if (file.size > MAX_UPLOAD_BYTES) return showToast('Ukuran PDF melebihi 100 MB.', 'error');
+  if (!STATE.activeGroup) {
+    document.getElementById('input-excel-auto-import').value = '';
+    return showToast('Pilih atau buat Kelompok Laporan terlebih dahulu.', 'warn');
+  }
+  if (!file.name.toLowerCase().endsWith('.xlsx')) {
+    document.getElementById('input-excel-auto-import').value = '';
+    return showToast('Gunakan file Excel berformat .xlsx sesuai template.', 'warn');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    document.getElementById('input-excel-auto-import').value = '';
+    return showToast('Ukuran file melebihi 100 MB.', 'error');
+  }
+  if (!window.ExcelJS) return showToast('Library Excel belum termuat. Refresh halaman.', 'error');
 
-  setLoading(true, 'Menganalisis struktur PDF laporan...', 5);
+  setLoading(true, 'Membaca data kegiatan dari file Excel...', 25);
   try {
-    const { lines, normalLineStep } = await extractStructuredLinesFromPdf(file);
-    if (!lines.length) throw new Error('PDF tidak memiliki teks terbaca (pastikan PDF berbasis teks).');
+    const buf = await file.arrayBuffer();
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    if (!ws) throw new Error('Worksheet Excel kosong.');
 
-    setLoading(true, 'Menguraikan setiap laporan kegiatan...', 90);
-    const starts = [];
-    lines.forEach((l, idx) => {
-      if (/^LAPORAN KEGIATAN\s+\d+\b/i.test(l.text)) starts.push(idx);
-    });
+    // Deteksi baris header (maks. 5 baris awal)
+    let headerRowIdx = 1;
+    const colMap = {};
+    const matchHeaderKey = (h) => {
+      if (/judul\s*laporan/.test(h)) return 'judulLaporan';
+      if (/tanggal\s*mulai|tgl\s*mulai/.test(h)) return 'tanggalMulai';
+      if (/tanggal\s*selesai|tgl\s*selesai/.test(h)) return 'tanggalSelesai';
+      if (/lokasi|tempat/.test(h)) return 'tempat';
+      if (/sesi|sub[\s-]*kegiatan/.test(h)) return 'subKegiatan';
+      if (/latar\s*belakang/.test(h)) return 'latarBelakang';
+      if (/pengantar\s*dasar/.test(h)) return 'dasarIntro';
+      if (/dasar\s*kegiatan/.test(h)) return 'dasarKegiatan';
+      if (/pengantar\s*tujuan/.test(h)) return 'tujuanIntro';
+      if (/tujuan\s*kegiatan/.test(h)) return 'tujuanKegiatan';
+      if (/pengantar\s*manfaat/.test(h)) return 'manfaatIntro';
+      if (/manfaat\s*kegiatan/.test(h)) return 'manfaatKegiatan';
+      if (/pengantar\s*sasaran/.test(h)) return 'sasaranIntro';
+      if (/sasaran\s*kegiatan/.test(h)) return 'sasaranKegiatan';
+      if (/tata\s*letak|layout\s*diagram/.test(h)) return 'diagramLayout';
+      if (/diagram\s*alur|alur\s*kegiatan/.test(h)) return 'diagramAlur';
+      if (/pengantar\s*kegiatan/.test(h)) return 'kegiatanIntro';
+      if (/kegiatan.*dilaksanakan/.test(h)) return 'kegiatanDilaksanakan';
+      if (/pengantar\s*konseptual/.test(h)) return 'konseptualIntro';
+      if (/konseptual/.test(h)) return 'konseptual';
+      if (/hasil\s*kegiatan/.test(h)) return 'hasilKegiatan';
+      if (/kesimpulan/.test(h)) return 'kesimpulan';
+      if (/pengantar\s*rekomendasi/.test(h)) return 'rekomendasiIntro';
+      if (/rekomendasi/.test(h)) return 'rekomendasiKebijakan';
+      return '';
+    };
 
-    const chunks = [];
-    if (starts.length) {
-      for (let i = 0; i < starts.length; i++) {
-        const end = (i + 1 < starts.length) ? starts[i + 1] : lines.length;
-        chunks.push(lines.slice(starts[i], end));
+    for (let r = 1; r <= Math.min(5, ws.rowCount); r++) {
+      const row = ws.getRow(r);
+      let hits = 0;
+      const tmp = {};
+      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        const h = extractExcelCellText(cell.value).toLowerCase().replace(/\s+/g, ' ');
+        const key = matchHeaderKey(h);
+        if (key && !tmp[key]) {
+          tmp[key] = colNumber;
+          hits++;
+        }
+      });
+      if (hits >= 2 && tmp.judulLaporan) {
+        headerRowIdx = r;
+        Object.assign(colMap, tmp);
+        break;
       }
-    } else {
-      chunks.push(lines);
     }
 
-    const parsedReports = chunks
-      .map(ch => parseSinglePdfChunk(ch, normalLineStep, STATE.activeGroup))
-      .filter(r => r.judulLaporan || r.latarBelakang);
+    if (!colMap.judulLaporan) {
+      throw new Error('Header kolom "Judul Laporan" tidak ditemukan. Pastikan menggunakan Template Excel Laporan.');
+    }
 
-    if (!parsedReports.length) throw new Error('Tidak ditemukan format laporan Bab I–IV yang valid di dalam PDF.');
+    const activeGroup = STATE.activeGroup;
+    const cleanUnit = normKey(activeGroup.unitKerja) === 'administrator pusat'
+      ? ''
+      : (activeGroup.unitKerja || (STATE.user.role === 'admin' ? '' : STATE.user.unitKerja) || '');
 
-    STATE.pendingPdfImport = parsedReports;
-    renderPdfImportPreview();
-    showToast(`Berhasil mengurai ${parsedReports.length} laporan utuh dari PDF! Periksa pratinjau lalu klik Simpan.`, 'success');
+    const getCellText = (row, key) => {
+      const cIdx = colMap[key];
+      return cIdx ? extractExcelCellText(row.getCell(cIdx).value) : '';
+    };
+
+    const parsedReports = [];
+    for (let r = headerRowIdx + 1; r <= ws.rowCount; r++) {
+      const row = ws.getRow(r);
+      const judulLaporan = getCellText(row, 'judulLaporan');
+      const latarBelakang = getCellText(row, 'latarBelakang');
+      if (!judulLaporan && !latarBelakang) continue;
+
+      const tglMulai = colMap.tanggalMulai ? parseExcelFlexibleDate(row.getCell(colMap.tanggalMulai).value) : '';
+      const tglSelesai = colMap.tanggalSelesai ? parseExcelFlexibleDate(row.getCell(colMap.tanggalSelesai).value) : '';
+      const tempat = getCellText(row, 'tempat');
+      const subKegiatan = getCellText(row, 'subKegiatan');
+      const waktuTempat = (tglMulai || tempat || subKegiatan)
+        ? [{ subKegiatan, tanggalMulai: tglMulai, tanggalSelesai: tglSelesai, tempat }]
+        : [];
+
+      const rawLayout = getCellText(row, 'diagramLayout').toLowerCase();
+      const diagramLayout = rawLayout === 'zigzag' ? 'zigzag' : 'vertical';
+
+      parsedReports.push({
+        groupId: activeGroup.id,
+        unitKerja: cleanUnit,
+        nomorSk: activeGroup.nomorSk || '',
+        tanggalSk: normalizeIsoDate(activeGroup.tanggalSk),
+        judulSk: activeGroup.judulSk || '',
+        skFiles: (activeGroup.skFiles || []).map(f => ({ fileId: f.fileId, name: f.name })),
+        nominalDefault: Number(activeGroup.nominalDefault || 0),
+        namaPpk: activeGroup.namaPpk || '',
+        nipPpk: activeGroup.nipPpk || '',
+        namaBendahara: activeGroup.namaBendahara || '',
+        nipBendahara: activeGroup.nipBendahara || '',
+        peserta: (activeGroup.peserta || []).map(p => ({ ...p })),
+        sharedUnits: activeGroup.sharedUnits || [],
+        sharedUsers: activeGroup.sharedUsers || [],
+        judulLaporan: judulLaporan || `Laporan ${parsedReports.length + 1}`,
+        latarBelakang,
+        dasarIntro: getCellText(row, 'dasarIntro'),
+        dasarKegiatan: parseMultilineListFromCell(getCellText(row, 'dasarKegiatan')),
+        tujuanIntro: getCellText(row, 'tujuanIntro'),
+        tujuanKegiatan: parseMultilineListFromCell(getCellText(row, 'tujuanKegiatan')),
+        manfaatIntro: getCellText(row, 'manfaatIntro'),
+        manfaatKegiatan: parseMultilineListFromCell(getCellText(row, 'manfaatKegiatan')),
+        sasaranIntro: getCellText(row, 'sasaranIntro'),
+        sasaranKegiatan: parseMultilineListFromCell(getCellText(row, 'sasaranKegiatan')),
+        waktuTempat,
+        diagramLayout,
+        diagramAlur: parseDiagramFromExcelCell(getCellText(row, 'diagramAlur')),
+        kegiatanIntro: getCellText(row, 'kegiatanIntro'),
+        kegiatanDilaksanakan: parseBlocksFromExcelCell(getCellText(row, 'kegiatanDilaksanakan')),
+        konseptualIntro: getCellText(row, 'konseptualIntro'),
+        konseptual: parseBlocksFromExcelCell(getCellText(row, 'konseptual')),
+        hasilKegiatan: parseBlocksFromExcelCell(getCellText(row, 'hasilKegiatan')),
+        kesimpulan: getCellText(row, 'kesimpulan'),
+        rekomendasiIntro: getCellText(row, 'rekomendasiIntro'),
+        rekomendasiKebijakan: parseMultilineListFromCell(getCellText(row, 'rekomendasiKebijakan')),
+        lampiranFiles: []
+      });
+    }
+
+    if (!parsedReports.length) {
+      throw new Error('Tidak ditemukan baris data kegiatan yang terisi di dalam file Excel.');
+    }
+
+    STATE.pendingExcelImport = parsedReports;
+    renderExcelImportPreview();
+    showToast(`Berhasil membaca ${parsedReports.length} laporan dari Excel! Periksa pratinjau lalu klik Simpan.`, 'success');
   } catch (err) {
-    showToast('Gagal mengurai PDF: ' + err.message, 'error');
+    showToast('Gagal membaca Excel: ' + err.message, 'error');
   } finally {
     setLoading(false);
-    document.getElementById('input-pdf-auto-import').value = '';
+    document.getElementById('input-excel-auto-import').value = '';
   }
 }
 
-function renderPdfImportPreview() {
-  const wrap = document.getElementById('pdf-import-preview');
-  const sum = document.getElementById('pdf-import-summary');
-  const tbody = document.getElementById('pdf-import-tbody');
-  const list = STATE.pendingPdfImport || [];
+function renderExcelImportPreview() {
+  const wrap = document.getElementById('excel-import-preview');
+  const sum = document.getElementById('excel-import-summary');
+  const tbody = document.getElementById('excel-import-tbody');
+  const list = STATE.pendingExcelImport || [];
   if (!list.length) {
     wrap.classList.add('hidden');
     return;
@@ -2134,8 +2111,8 @@ function renderPdfImportPreview() {
   sum.textContent = `Terdeteksi ${list.length} Laporan Utuh (Otomatis masuk ke kelompok: ${STATE.activeGroup.judulSk || STATE.activeGroup.nomorSk})`;
   if (STATE.activeGroup && STATE.activeGroup.id) {
     setPageMeta(
-      `Import PDF (${list.length} Laporan)`,
-      `#/buat-laporan/kelompok/${encodeURIComponent(STATE.activeGroup.id)}/import-pdf`,
+      `Import Excel (${list.length} Laporan)`,
+      `#/buat-laporan/kelompok/${encodeURIComponent(STATE.activeGroup.id)}/import-excel`,
       true
     );
   }
@@ -2145,7 +2122,7 @@ function renderPdfImportPreview() {
       ? (wt.tanggalSelesai && wt.tanggalSelesai !== wt.tanggalMulai
         ? `${formatTanggalIndo(wt.tanggalMulai, false)} s.d. ${formatTanggalIndo(wt.tanggalSelesai, false)}`
         : formatTanggalIndo(wt.tanggalMulai, false))
-      : '<span class="req">Tanggal belum terbaca</span>';
+      : '<span class="req">Tanggal belum diisi</span>';
     return `
       <tr>
         <td class="center">${i + 1}</td>
@@ -2169,8 +2146,8 @@ function renderPdfImportPreview() {
   }).join('');
 }
 
-async function confirmPdfBatchImport() {
-  const list = STATE.pendingPdfImport || [];
+async function confirmExcelBatchImport() {
+  const list = STATE.pendingExcelImport || [];
   if (!list.length) return;
   setLoading(true, `Menyimpan ${list.length} laporan sekaligus ke database...`, 40);
   try {
@@ -2181,9 +2158,9 @@ async function confirmPdfBatchImport() {
       const res = await apiCall('saveReportsBatch', { reports: batch });
       totalSaved += Number(res.count || batch.length);
     }
-    STATE.pendingPdfImport = [];
-    renderPdfImportPreview();
-    showToast(`Sukses! ${totalSaved} laporan berhasil diimpor dan tersimpan di Daftar Laporan.`, 'success');
+    STATE.pendingExcelImport = [];
+    renderExcelImportPreview();
+    showToast(`Sukses! ${totalSaved} laporan berhasil diimpor dari Excel dan tersimpan di Daftar Laporan.`, 'success');
     await loadReportsList(true);
     renderGroupCards();
     switchView('daftar-laporan');
@@ -2820,6 +2797,17 @@ document.getElementById('btn-detail-pay-pdf').onclick = () => window.exportPayro
 renderReportsTable(g.reports);
 }
 
+function formatPrintSummaryHtml(label, icon, info) {
+  if (info && Number(info.count || 0) > 0) {
+    const printers = Array.isArray(info.printers) ? info.printers : [];
+    const whoStr = printers
+      .map(p => (p.count > 1 ? `${p.name} (${p.count}x)` : p.name))
+      .join(', ');
+    return `<div class="ket-item ket-ok">${icon} ${label}: <b>Dicetak ${info.count}x</b>${whoStr ? `<span class="ket-who">oleh ${escapeHtml(whoStr)}</span>` : ''}</div>`;
+  }
+  return `<div class="ket-item ket-muted">${icon} ${label}: Belum dicetak</div>`;
+}
+
 function renderReportsTable(sourceList = null) {
   const tbody = document.getElementById('reports-tbody');
   if (!tbody) return;
@@ -2835,7 +2823,7 @@ function renderReportsTable(sourceList = null) {
     (`${r.judulLaporan} ${r.lokasi || ''} ${r.createdBy} ${r.createdByName || ''} ${r.updatedByName || ''}`).toLowerCase().includes(q)
   );
   if (!filtered.length) {
-    tbody.innerHTML = '<tr><td colspan="7" class="center muted">Belum ada kegiatan di dalam kelompok ini.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" class="center muted">Belum ada kegiatan di dalam kelompok ini.</td></tr>';
     updateBulkActionBar();
     return;
   }
@@ -2850,17 +2838,41 @@ function renderReportsTable(sourceList = null) {
       : 'Tanggal belum diisi';
 
     const canEdit = r.canEdit !== false;
+    const canManageLock = !!r.canManageLock;
     const isChecked = canEdit && STATE.selectedReportIds.has(r.id);
     const creatorFullName = r.createdByName || r.createdBy || '-';
     const editorHtml = r.updatedByName
       ? `<div class="edit-meta-note">(diedit oleh ${escapeHtml(r.updatedByName)} tanggal : ${escapeHtml(formatDateTimeIndo(r.editedAt || r.updatedAt))})</div>`
       : '';
 
+    const lampCount = Number(r.lampiranCount || 0);
+    const lampHtml = lampCount > 0
+      ? `<div class="ket-item ket-ok">📎 Lampiran: <b>Lengkap (${lampCount} foto)</b></div>`
+      : `<div class="ket-item ket-warn">📎 Lampiran: <b>Belum ada lampiran</b></div>`;
+    const hadirHtml = formatPrintSummaryHtml('Daftar Hadir', '📋', r.printHadir);
+    const bayarHtml = formatPrintSummaryHtml('Daftar Bayar', '💰', r.printBayar);
+    const lockInfoHtml = r.editLocked
+      ? `<div class="ket-item ket-lock">🔒 Edit dikunci${(r.editAllowedNames && r.editAllowedNames.length) ? `<span class="ket-who">Akses: ${escapeHtml(r.editAllowedNames.join(', '))}</span>` : ''}</div>`
+      : '';
+
+    let aksiHtml = '';
+    if (canEdit) {
+      aksiHtml += `<button type="button" class="btn btn-xs btn-outline" onclick="editReportById('${r.id}')">Edit</button>`;
+      aksiHtml += `<button type="button" class="btn btn-xs btn-del" onclick="deleteReportById('${r.id}')">Hapus</button>`;
+    } else if (r.editLocked) {
+      aksiHtml += `<span class="badge badge-warn">🔒 Terkunci</span>`;
+    } else {
+      aksiHtml += `<small class="muted">Lihat Saja</small>`;
+    }
+    if (canManageLock) {
+      aksiHtml += `<button type="button" class="btn btn-xs ${r.editLocked ? 'btn-warn' : 'btn-outline'}" onclick="openReportLockModal('${r.id}')">${r.editLocked ? '🔒 Atur Kunci' : '🔓 Kunci'}</button>`;
+    }
+
     const tr = document.createElement('tr');
     if (isChecked) tr.classList.add('row-selected');
     tr.innerHTML = `
       <td class="center">
-        <input type="checkbox" class="bulk-checkbox report-check" data-id="${escapeHtml(r.id)}" ${isChecked ? 'checked' : ''} ${canEdit ? '' : 'disabled title="Hanya dapat dilihat"'}>
+        <input type="checkbox" class="bulk-checkbox report-check" data-id="${escapeHtml(r.id)}" ${isChecked ? 'checked' : ''} ${canEdit ? '' : 'disabled title="Tidak dapat diubah"'}>
       </td>
       <td class="center">${idx + 1}</td>
       <td>
@@ -2870,6 +2882,14 @@ function renderReportsTable(sourceList = null) {
       <td>
         <div class="creator-name">${escapeHtml(creatorFullName)}</div>
         ${editorHtml}
+      </td>
+      <td>
+        <div class="ket-stack">
+          ${lampHtml}
+          ${hadirHtml}
+          ${bayarHtml}
+          ${lockInfoHtml}
+        </div>
       </td>
       <td>
         <div class="action-stack">
@@ -2887,10 +2907,7 @@ function renderReportsTable(sourceList = null) {
         </div>
       </td>
       <td>
-        <div class="action-stack">
-          ${canEdit ? `<button type="button" class="btn btn-xs btn-outline" onclick="editReportById('${r.id}')">Edit</button>` : ''}
-          ${canEdit ? `<button type="button" class="btn btn-xs btn-del" onclick="deleteReportById('${r.id}')">Hapus</button>` : '<small class="muted">Lihat Saja</small>'}
-        </div>
+        <div class="action-stack">${aksiHtml}</div>
       </td>
     `;
 
@@ -2911,7 +2928,6 @@ function renderReportsTable(sourceList = null) {
   });
   updateBulkActionBar();
 }
-
 function updateBulkActionBar() {
   const bar = document.getElementById('bulk-actions-bar');
   const countEl = document.getElementById('bulk-selected-count');
@@ -3422,10 +3438,83 @@ async function fetchFullReport(id) {
   return res.report;
 }
 
+// ==================== MODAL KUNCI & AKSES EDIT KEGIATAN ====================
+function syncLockColleaguesVisibility() {
+  const locked = !!document.getElementById('lock-toggle-checkbox')?.checked;
+  const sec = document.getElementById('lock-colleagues-section');
+  if (sec) sec.classList.toggle('hidden', !locked);
+}
+
+window.openReportLockModal = async function (reportId) {
+  const rep = (STATE.reportsCache || []).find(r => r.id === reportId);
+  if (!rep || !rep.canManageLock) {
+    return showToast('Hanya pembuat kegiatan yang dapat mengatur kunci edit.', 'warn');
+  }
+  STATE.lockModalReport = rep;
+  document.getElementById('lock-modal-subtitle').textContent = rep.judulLaporan || rep.id;
+  document.getElementById('lock-toggle-checkbox').checked = !!rep.editLocked;
+  syncLockColleaguesVisibility();
+
+  const box = document.getElementById('lock-colleagues-list');
+  box.innerHTML = '<small class="muted">Memuat daftar rekan satu unit kerja...</small>';
+  document.getElementById('modal-report-lock').classList.remove('hidden');
+
+  try {
+    const res = await apiCall('getUnitColleagues', {
+      unitKerja: rep.unitKerja || '',
+      ownerUsername: rep.createdBy || ''
+    }, true);
+    const colleagues = res.colleagues || [];
+    if (!colleagues.length) {
+      box.innerHTML = '<small class="muted">Tidak ada pengguna lain pada unit kerja yang sama.</small>';
+      return;
+    }
+    const allowedSet = new Set((rep.editAllowedUsers || []).map(normKey));
+    box.innerHTML = colleagues.map(c => `
+      <label class="check-pill">
+        <input type="checkbox" value="${escapeHtml(c.username)}" ${allowedSet.has(normKey(c.username)) ? 'checked' : ''}>
+        <span>${escapeHtml(c.namaLengkap)}</span>
+      </label>
+    `).join('');
+  } catch (err) {
+    box.innerHTML = '<small class="muted">Gagal memuat daftar rekan satu unit kerja.</small>';
+  }
+};
+
+function closeReportLockModal() {
+  document.getElementById('modal-report-lock').classList.add('hidden');
+  STATE.lockModalReport = null;
+}
+
+async function saveReportLockSettings() {
+  const rep = STATE.lockModalReport;
+  if (!rep) return;
+  const editLocked = !!document.getElementById('lock-toggle-checkbox').checked;
+  const editAllowedUsers = editLocked ? getCheckedValues('lock-colleagues-list') : [];
+
+  setLoading(true, 'Menyimpan pengaturan kunci edit...');
+  try {
+    const res = await apiCall('updateReportEditLock', {
+      id: rep.id,
+      editLocked,
+      editAllowedUsers
+    });
+    closeReportLockModal();
+    showToast(res.message || 'Pengaturan kunci edit berhasil disimpan.', 'success');
+    await loadReportsList(true);
+  } catch (err) {} finally {
+    setLoading(false);
+  }
+}
+
 window.editReportById = async function (id, replaceRoute = false) {
   setLoading(true, 'Membuka data laporan...');
   try {
     const rep = await fetchFullReport(id);
+    if (rep.canEdit === false) {
+      showToast('Kegiatan ini sedang dikunci. Anda tidak memiliki izin untuk mengeditnya.', 'warn');
+      return;
+    }
     await populateFormForEdit(rep, replaceRoute);
   } catch (e) {} finally {
     setLoading(false);
@@ -4030,7 +4119,8 @@ window.exportAttendanceById = async function (id, format) {
     const days = extractUniqueActivityDays(report.waktuTempat);
     if (format === 'pdf') generateAttendancePDF(report, days, peserta);
     else await generateAttendanceExcel(report, days, peserta);
-    logClientActivity('CETAK_DAFTAR_HADIR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Hadir (${days.length} hari) format ${format.toUpperCase()}`);
+await logClientActivity('CETAK_DAFTAR_HADIR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Hadir (${days.length} hari) format ${format.toUpperCase()}`, { printFormat: format });
+loadReportsList(true);
 showToast(`Daftar Hadir (${days.length} hari) berhasil dicetak ke ${format.toUpperCase()}.`, 'success');
   } catch (e) {
     showToast('Gagal mencetak Daftar Hadir: ' + e.message, 'error');
@@ -4238,7 +4328,8 @@ window.exportPayrollSingleById = async function (id, format) {
     };
     if (format === 'pdf') generatePayrollPDF(meta, rows);
     else await generatePayrollExcel(meta, rows);
-    logClientActivity('CETAK_DAFTAR_BAYAR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Bayar Per Kegiatan format ${format.toUpperCase()}`);
+await logClientActivity('CETAK_DAFTAR_BAYAR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Bayar Per Kegiatan format ${format.toUpperCase()}`, { printFormat: format });
+loadReportsList(true);
 showToast(`Daftar Bayar Per Kegiatan berhasil dicetak (${format.toUpperCase()}).`, 'success');
   } catch (e) {
     showToast('Gagal mencetak Daftar Bayar: ' + e.message, 'error');
@@ -4278,7 +4369,11 @@ window.exportPayrollGroupDirect = async function (groupId, nomorSk, judulSk, for
     };
     if (format === 'pdf') generatePayrollPDF(meta, rows);
     else await generatePayrollExcel(meta, rows);
-    logClientActivity('CETAK_DAFTAR_BAYAR_KELOMPOK', 'KELOMPOK', groupId || nomorSk, meta.judulTim, `Cetak Daftar Bayar Kelompok (${reports.length} kegiatan) format ${format.toUpperCase()}`);
+await logClientActivity('CETAK_DAFTAR_BAYAR_KELOMPOK', 'KELOMPOK', groupId || nomorSk, meta.judulTim, `Cetak Daftar Bayar Kelompok (${reports.length} kegiatan) format ${format.toUpperCase()}`, {
+  printFormat: format,
+  reportIds: reports.map(r => r.id)
+});
+loadReportsList(true);
 showToast(`Daftar Bayar Kelompok (${reports.length} kegiatan) berhasil dicetak.`, 'success');
   } catch (e) {
     showToast('Gagal mencetak Daftar Bayar Kelompok: ' + e.message, 'error');
@@ -4569,6 +4664,9 @@ const LOG_ACTION_META = {
   BUAT_LAPORAN: { label: 'Buat Laporan', badge: 'badge-green', cat: 'LAPORAN' },
   EDIT_LAPORAN: { label: 'Edit Laporan', badge: 'badge-blue', cat: 'LAPORAN' },
   IMPORT_PDF: { label: 'Import PDF Batch', badge: 'badge-green', cat: 'LAPORAN' },
+  IMPORT_EXCEL: { label: 'Import Excel Batch', badge: 'badge-green', cat: 'LAPORAN' },
+  KUNCI_EDIT: { label: 'Kunci Edit', badge: 'badge-warn', cat: 'LAPORAN' },
+  BUKA_KUNCI_EDIT: { label: 'Buka Kunci Edit', badge: 'badge-blue', cat: 'LAPORAN' },
   HAPUS_LAPORAN: { label: 'Hapus Laporan', badge: 'badge-red', cat: 'LAPORAN' },
   HAPUS_LAPORAN_MASSAL: { label: 'Hapus Massal', badge: 'badge-red', cat: 'LAPORAN' },
   PINDAH_KELOMPOK: { label: 'Pindah Kelompok', badge: 'badge-warn', cat: 'LAPORAN' },
@@ -4849,10 +4947,10 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
     }
   });
 
-  // Tahap 2: Workspace Kegiatan & Smart PDF Import
+  // Tahap 2: Workspace Kegiatan & Smart Excel Import
   document.getElementById('btn-back-to-groups').addEventListener('click', () => {
-    STATE.pendingPdfImport = [];
-    renderPdfImportPreview();
+    STATE.pendingExcelImport = [];
+    renderExcelImportPreview();
     resetGroupForm();
     showStage(1);
     loadGroupsList(true);
@@ -4862,13 +4960,14 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
     else showStage(1);
   });
 
-  document.getElementById('input-pdf-auto-import').addEventListener('change', e => handlePdfAutoImport(e.target.files[0]));
-  document.getElementById('btn-cancel-pdf-import').addEventListener('click', () => {
-    STATE.pendingPdfImport = [];
-    renderPdfImportPreview();
+  document.getElementById('btn-dl-report-excel-template').addEventListener('click', downloadReportExcelTemplate);
+  document.getElementById('input-excel-auto-import').addEventListener('change', e => handleExcelAutoImport(e.target.files[0]));
+  document.getElementById('btn-cancel-excel-import').addEventListener('click', () => {
+    STATE.pendingExcelImport = [];
+    renderExcelImportPreview();
     showStage(2, true);
   });
-  document.getElementById('btn-confirm-pdf-import').addEventListener('click', confirmPdfBatchImport);
+  document.getElementById('btn-confirm-excel-import').addEventListener('click', confirmExcelBatchImport);
 
   document.getElementById('btn-reset-form').addEventListener('click', () => {
     resetReportFormForActiveGroup();
@@ -4959,6 +5058,12 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
   document.getElementById('btn-matrix-check-all').addEventListener('click', () => toggleAllMatrixChecks(true));
   document.getElementById('btn-matrix-uncheck-all').addEventListener('click', () => toggleAllMatrixChecks(false));
   document.getElementById('btn-save-peserta-matrix').addEventListener('click', saveGroupParticipantsMatrix);
+
+   // Modal Kunci & Akses Edit Kegiatan
+  document.getElementById('btn-close-lock-modal').addEventListener('click', closeReportLockModal);
+  document.getElementById('btn-cancel-lock-modal').addEventListener('click', closeReportLockModal);
+  document.getElementById('lock-toggle-checkbox').addEventListener('change', syncLockColleaguesVisibility);
+  document.getElementById('btn-save-lock-settings').addEventListener('click', saveReportLockSettings);
 
   document.getElementById('btn-group-pay-excel').addEventListener('click', () => exportPayrollGroup('excel'));
   document.getElementById('btn-group-pay-pdf').addEventListener('click', () => exportPayrollGroup('pdf'));
