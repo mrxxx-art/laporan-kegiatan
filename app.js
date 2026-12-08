@@ -2932,11 +2932,19 @@ function updateBulkActionBar() {
   const bar = document.getElementById('bulk-actions-bar');
   const countEl = document.getElementById('bulk-selected-count');
   const checkAll = document.getElementById('check-all-reports');
+  const lockBtn = document.getElementById('btn-bulk-lock');
   const count = STATE.selectedReportIds.size;
 
   if (bar && countEl) {
     bar.classList.toggle('hidden', count === 0);
     countEl.textContent = `${count} kegiatan dipilih`;
+  }
+  if (lockBtn) {
+    const lockableCount = Array.from(STATE.selectedReportIds).filter(id => {
+      const rep = (STATE.reportsCache || []).find(r => r.id === id);
+      return rep && rep.canManageLock;
+    }).length;
+    lockBtn.classList.toggle('hidden', lockableCount === 0);
   }
   if (checkAll) {
     const visibleChecks = Array.from(document.querySelectorAll('#reports-tbody .report-check:not(:disabled)'));
@@ -3481,6 +3489,73 @@ window.openReportLockModal = async function (reportId) {
   }
 };
 
+async function openBulkLockModal() {
+  const selectedIds = Array.from(STATE.selectedReportIds);
+  if (!selectedIds.length) return showToast('Pilih minimal 1 kegiatan terlebih dahulu.', 'warn');
+
+  const lockableReports = selectedIds
+    .map(id => (STATE.reportsCache || []).find(r => r.id === id))
+    .filter(r => r && r.canManageLock);
+
+  if (!lockableReports.length) {
+    return showToast('Hanya pembuat kegiatan yang dapat mengatur kunci edit.', 'warn');
+  }
+
+  const skippedCount = selectedIds.length - lockableReports.length;
+  STATE.lockModalReport = {
+    isBatch: true,
+    ids: lockableReports.map(r => r.id)
+  };
+
+  document.getElementById('lock-modal-subtitle').textContent =
+    `${lockableReports.length} kegiatan terpilih` +
+    (skippedCount > 0 ? ` (${skippedCount} kegiatan lain dilewati)` : '');
+
+  // Default tercentang (siap mengunci); jika ingin membuka kunci massal tinggal hapus centangnya
+  document.getElementById('lock-toggle-checkbox').checked = true;
+  syncLockColleaguesVisibility();
+
+  const box = document.getElementById('lock-colleagues-list');
+  box.innerHTML = '<small class="muted">Memuat daftar rekan satu unit kerja...</small>';
+  document.getElementById('modal-report-lock').classList.remove('hidden');
+
+  const refUnit = (lockableReports.find(r => r.unitKerja)?.unitKerja)
+    || (STATE.user && STATE.user.unitKerja)
+    || '';
+  const uniqueOwners = Array.from(new Set(lockableReports.map(r => normKey(r.createdBy)).filter(Boolean)));
+  const ownerToExclude = uniqueOwners.length === 1
+    ? uniqueOwners[0]
+    : (STATE.user && STATE.user.role !== 'admin' ? normKey(STATE.user.username) : '');
+
+  try {
+    const res = await apiCall('getUnitColleagues', {
+      unitKerja: refUnit,
+      ownerUsername: ownerToExclude
+    }, true);
+    const colleagues = res.colleagues || [];
+    if (!colleagues.length) {
+      box.innerHTML = '<small class="muted">Tidak ada pengguna lain pada unit kerja yang sama.</small>';
+      return;
+    }
+
+    // Jika semua kegiatan terpilih sebelumnya sudah memberi akses ke rekan yang sama, otomatis tercentang
+    const commonAllowed = lockableReports.reduce((acc, r, idx) => {
+      const set = new Set((r.editAllowedUsers || []).map(normKey));
+      if (idx === 0) return set;
+      return new Set(Array.from(acc).filter(u => set.has(u)));
+    }, new Set());
+
+    box.innerHTML = colleagues.map(c => `
+      <label class="check-pill">
+        <input type="checkbox" value="${escapeHtml(c.username)}" ${commonAllowed.has(normKey(c.username)) ? 'checked' : ''}>
+        <span>${escapeHtml(c.namaLengkap)}</span>
+      </label>
+    `).join('');
+  } catch (err) {
+    box.innerHTML = '<small class="muted">Gagal memuat daftar rekan satu unit kerja.</small>';
+  }
+}
+
 function closeReportLockModal() {
   document.getElementById('modal-report-lock').classList.add('hidden');
   STATE.lockModalReport = null;
@@ -3492,21 +3567,33 @@ async function saveReportLockSettings() {
   const editLocked = !!document.getElementById('lock-toggle-checkbox').checked;
   const editAllowedUsers = editLocked ? getCheckedValues('lock-colleagues-list') : [];
 
-  setLoading(true, 'Menyimpan pengaturan kunci edit...');
+  setLoading(true, rep.isBatch
+    ? `Menyimpan pengaturan kunci untuk ${rep.ids.length} kegiatan...`
+    : 'Menyimpan pengaturan kunci edit...');
   try {
-    const res = await apiCall('updateReportEditLock', {
-      id: rep.id,
-      editLocked,
-      editAllowedUsers
-    });
-    closeReportLockModal();
-    showToast(res.message || 'Pengaturan kunci edit berhasil disimpan.', 'success');
+    if (rep.isBatch) {
+      const res = await apiCall('updateReportEditLockBatch', {
+        ids: rep.ids,
+        editLocked,
+        editAllowedUsers
+      });
+      closeReportLockModal();
+      STATE.selectedReportIds.clear();
+      showToast(res.message || 'Pengaturan kunci kegiatan terpilih berhasil disimpan.', 'success');
+    } else {
+      const res = await apiCall('updateReportEditLock', {
+        id: rep.id,
+        editLocked,
+        editAllowedUsers
+      });
+      closeReportLockModal();
+      showToast(res.message || 'Pengaturan kunci edit berhasil disimpan.', 'success');
+    }
     await loadReportsList(true);
   } catch (err) {} finally {
     setLoading(false);
   }
 }
-
 window.editReportById = async function (id, replaceRoute = false) {
   setLoading(true, 'Membuka data laporan...');
   try {
@@ -4667,6 +4754,8 @@ const LOG_ACTION_META = {
   IMPORT_EXCEL: { label: 'Import Excel Batch', badge: 'badge-green', cat: 'LAPORAN' },
   KUNCI_EDIT: { label: 'Kunci Edit', badge: 'badge-warn', cat: 'LAPORAN' },
   BUKA_KUNCI_EDIT: { label: 'Buka Kunci Edit', badge: 'badge-blue', cat: 'LAPORAN' },
+  KUNCI_EDIT_MASSAL: { label: 'Kunci Edit Massal', badge: 'badge-warn', cat: 'LAPORAN' },
+  BUKA_KUNCI_EDIT_MASSAL: { label: 'Buka Kunci Massal', badge: 'badge-blue', cat: 'LAPORAN' },
   HAPUS_LAPORAN: { label: 'Hapus Laporan', badge: 'badge-red', cat: 'LAPORAN' },
   HAPUS_LAPORAN_MASSAL: { label: 'Hapus Massal', badge: 'badge-red', cat: 'LAPORAN' },
   PINDAH_KELOMPOK: { label: 'Pindah Kelompok', badge: 'badge-warn', cat: 'LAPORAN' },
@@ -5044,6 +5133,7 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
     STATE.selectedReportIds.clear();
     renderReportsTable();
   });
+  document.getElementById('btn-bulk-lock').addEventListener('click', openBulkLockModal);
   document.getElementById('btn-bulk-delete').addEventListener('click', handleBulkDeleteReports);
   document.getElementById('btn-bulk-move').addEventListener('click', openMoveGroupModal);
   document.getElementById('btn-close-move-modal').addEventListener('click', closeMoveGroupModal);
