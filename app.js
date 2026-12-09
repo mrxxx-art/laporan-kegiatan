@@ -2640,8 +2640,8 @@ async function downloadReportExcelTemplate() {
     { header: 'Hasil Kegiatan (Judul | Hasil1 ; Hasil2)', width: 44 },
     { header: 'Kesimpulan', width: 42 },
     { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
-    { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 }
-     { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
+    { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 },
+    { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
     { header: 'Bagian Tambahan BAB II (Opsional)', width: 44 },
     { header: 'Bagian Tambahan BAB III (Opsional)', width: 44 },
     { header: 'Bagian Tambahan BAB IV (Opsional)', width: 44 },
@@ -2683,8 +2683,8 @@ async function downloadReportExcelTemplate() {
     'Rekapitulasi Data | Seluruh 54 unit aset telah diverifikasi ; Berita acara ditandatangani\nTindak Lanjut | Data diperbarui pada sistem pencatatan',
     'Kegiatan telah terlaksana dengan lancar dan seluruh target pendataan berhasil dicapai tepat waktu.',
     'Rekomendasi kebijakan yang disarankan adalah :',
-    'Melaksanakan pemutakhiran data secara berkala setiap bulan.\nMeningkatkan koordinasi antar pengelola unit.'
-     '## Ruang Lingkup | paragraf | id:cs1_1\nKegiatan mencakup seluruh unit kerja pada semester berjalan.',
+    'Melaksanakan pemutakhiran data secara berkala setiap bulan.\nMeningkatkan koordinasi antar pengelola unit.',
+    '## Ruang Lingkup | paragraf | id:cs1_1\nKegiatan mencakup seluruh unit kerja pada semester berjalan.',
     '',
     '',
     '',
@@ -2710,8 +2710,8 @@ async function downloadReportExcelTemplate() {
     '5. Untuk kolom berpoin (Dasar, Tujuan, Manfaat, Sasaran, Rekomendasi), pisahkan antar poin menggunakan baris baru (Alt + Enter).',
     '6. Untuk kolom Diagram Alur, tulis tiap tahap pada baris baru dengan format: JUDUL TAHAP | Deskripsi singkat tahap.',
     '7. Untuk kolom Bab III (Kegiatan Dilaksanakan, Konseptual, Hasil Kegiatan), tulis 1 sub-bagian per baris dengan format: Judul Sub-Bagian | Rincian 1 ; Rincian 2',
-    '8. Data SK, PPK, Bendahara, Nominal Default, dan Daftar Peserta tidak perlu diisi di Excel ini karena otomatis diambil dari Kelompok Aktif.'
-     '9. Untuk menambah Bagian/Poin di BAB I–IV, isi kolom "Bagian Tambahan BAB I–IV" dengan format baris 1: ## Judul Bagian | paragraf (atau poin / subbagian) | id:cs1_1 lalu isi di baris berikutnya. Pisahkan jika lebih dari 1 bagian dengan baris ===',
+    '8. Data SK, PPK, Bendahara, Nominal Default, dan Daftar Peserta tidak perlu diisi di Excel ini karena otomatis diambil dari Kelompok Aktif.',
+    '9. Untuk menambah Bagian/Poin di BAB I–IV, isi kolom "Bagian Tambahan BAB I–IV" dengan format baris 1: ## Judul Bagian | paragraf (atau poin / subbagian) | id:cs1_1 lalu isi di baris berikutnya. Pisahkan jika lebih dari 1 bagian dengan baris ===',
     '10. Untuk menambah BAB baru setelah BAB IV, awali dengan # BAB: JUDUL BAB lalu bagian di bawahnya memakai format ## Judul Bagian | tipe. Pisahkan antar BAB tambahan dengan baris ###',
     '11. Untuk mengatur urutan bagian dalam BAB I–IV, isi kolom "Urutan Bagian BAB I-IV" misal: BAB1: latar, cs1_1, dasar, tujuan, manfaat'
   ].forEach(txt => {
@@ -3202,9 +3202,9 @@ function resetReportFormForActiveGroup() {
   document.getElementById('rep-id').value = '';
   document.getElementById('edit-mode-badge').textContent = 'Kegiatan Baru';
   ['list-dasar', 'list-tujuan', 'list-manfaat', 'list-sasaran', 'list-waktu', 'list-diagram', 'list-kegiatan', 'list-konseptual', 'list-hasil', 'list-rekomendasi'].forEach(id => {
-    resetDynamicBabSections();
-     document.getElementById(id).innerHTML = '';
+    document.getElementById(id).innerHTML = '';
   });
+  resetDynamicBabSections();
   const dbCont = document.getElementById('daftar-bayar-container');
   if (dbCont) dbCont.innerHTML = '';
   STATE.lampiranMedia = [];
@@ -6047,8 +6047,8 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
       { header: 'Hasil Kegiatan (Judul | Hasil1 ; Hasil2)', width: 44 },
       { header: 'Kesimpulan', width: 42 },
       { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
-      { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 }
-       { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
+      { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 },
+      { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
     { header: 'Bagian Tambahan BAB II (Opsional)', width: 44 },
     { header: 'Bagian Tambahan BAB III (Opsional)', width: 44 },
     { header: 'Bagian Tambahan BAB IV (Opsional)', width: 44 },
@@ -6100,8 +6100,8 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
         formatBlocks(r.hasilKegiatan),
         r.kesimpulan || '',
         r.rekomendasiIntro || '',
-        (r.rekomendasiKebijakan || []).join('\n')
-         serializeCustomSectionsForExcel(r.customSections && r.customSections['1']),
+        (r.rekomendasiKebijakan || []).join('\n'),
+        serializeCustomSectionsForExcel(r.customSections && r.customSections['1']),
       serializeCustomSectionsForExcel(r.customSections && r.customSections['2']),
       serializeCustomSectionsForExcel(r.customSections && r.customSections['3']),
       serializeCustomSectionsForExcel(r.customSections && r.customSections['4']),
