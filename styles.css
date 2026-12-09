@@ -866,3 +866,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
   border-color: #99f6e4;
   color: #0f766e;
 }
+
+/* ================= STATUS KELOMPOK TERKUNCI ================= */
+.group-card-locked {
+  border-color: #f59e0b;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 45%);
+}
