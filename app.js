@@ -505,7 +505,7 @@ function preActivateViewFromHash() {
     targetView = 'admin-logs';
     pageHeading = 'Log Aktivitas Sistem (Admin)';
     tabTitle = 'Log Aktivitas';
-     } else if (root === 'backup-data') {
+     } else if (root === 'backup-data' && isAdmin) {
     targetView = 'backup-data';
     pageHeading = 'Backup Data Kegiatan (Excel)';
     tabTitle = 'Backup Data';
@@ -582,7 +582,8 @@ async function applyRouteFromHash() {
   }
 
    if (root === 'backup-data') {
-    switchView('backup-data', { replaceRoute: true });
+    if (STATE.user.role === 'admin') switchView('backup-data', { replaceRoute: true });
+    else switchView('buat-laporan', { replaceRoute: true });
     return;
   }
   if (root === 'ganti-password') {
@@ -837,9 +838,9 @@ function switchView(viewName, opts = {}) {
   } else if (viewName === 'admin-logs' && STATE.user && STATE.user.role === 'admin') {
     if (!skipRoute) setPageMeta('Log Aktivitas', '#/log-aktivitas', replaceRoute);
     loadActivityLogs(false);
-     } else if (viewName === 'backup-data') {
-  if (!skipRoute) setPageMeta('Backup Data', '#/backup-data', replaceRoute);
-  renderBackupDataView();
+     } else if (viewName === 'backup-data' && STATE.user && STATE.user.role === 'admin') {
+    if (!skipRoute) setPageMeta('Backup Data', '#/backup-data', replaceRoute);
+    renderBackupDataView();
   } else if (viewName === 'ganti-password') {
     if (!skipRoute) setPageMeta('Ganti Password', '#/ganti-password', replaceRoute);
   } else if (viewName === 'buat-laporan' && !skipRoute) {
@@ -1610,6 +1611,372 @@ window.addSectionBlock = function (containerId, item = {}) {
   renumberList(containerId);
 };
 
+// ==================== BAGIAN DINAMIS, REORDER (↑/↓), & BAB TAMBAHAN ====================
+const DEFAULT_BAB_ORDER = {
+  '1': ['latar', 'dasar', 'tujuan', 'manfaat'],
+  '2': ['sasaran', 'waktu', 'diagram'],
+  '3': ['kegiatan', 'konseptual', 'hasil'],
+  '4': ['kesimpulan', 'rekomendasi']
+};
+
+function getSubLetter(idx) {
+  return idx < 26 ? String.fromCharCode(65 + idx) + '.' : (idx + 1) + '.';
+}
+
+function refreshAllBabSectionLetters() {
+  [1, 2, 3, 4].forEach(b => {
+    const list = document.getElementById(`bab-${b}-sections`);
+    if (!list) return;
+    list.querySelectorAll(':scope > .bab-sub-item').forEach((item, idx) => {
+      const badge = item.querySelector(':scope > .bab-sub-toolbar .bab-sub-letter');
+      if (badge) badge.textContent = getSubLetter(idx);
+    });
+  });
+
+  document.querySelectorAll('#extra-babs-container > .extra-bab-card').forEach((card, bIdx) => {
+    const babLabel = card.querySelector('.extra-bab-roman');
+    if (babLabel) babLabel.textContent = 'BAB ' + toRomanUpper(5 + bIdx) + ' —';
+    card.querySelectorAll('.extra-bab-sections > .bab-sub-item').forEach((item, idx) => {
+      const badge = item.querySelector(':scope > .bab-sub-toolbar .bab-sub-letter');
+      if (badge) badge.textContent = getSubLetter(idx);
+    });
+  });
+}
+
+window.moveBabSubItem = function (btn, dir) {
+  const item = btn.closest('.bab-sub-item');
+  if (!item || !item.parentElement) return;
+  const parent = item.parentElement;
+  if (dir < 0 && item.previousElementSibling) {
+    parent.insertBefore(item, item.previousElementSibling);
+  } else if (dir > 0 && item.nextElementSibling) {
+    parent.insertBefore(item.nextElementSibling, item);
+  }
+  refreshAllBabSectionLetters();
+};
+
+window.moveExtraBabCard = function (btn, dir) {
+  const card = btn.closest('.extra-bab-card');
+  if (!card || !card.parentElement) return;
+  const parent = card.parentElement;
+  if (dir < 0 && card.previousElementSibling) {
+    parent.insertBefore(card, card.previousElementSibling);
+  } else if (dir > 0 && card.nextElementSibling) {
+    parent.insertBefore(card.nextElementSibling, card);
+  }
+  refreshAllBabSectionLetters();
+};
+
+function appendSimpleRowToEl(box, placeholder, value = '') {
+  const row = document.createElement('div');
+  row.className = 'dyn-row';
+  row.innerHTML = `
+    <span class="dyn-num"></span>
+    <textarea rows="2" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value)}</textarea>
+    <button type="button" class="btn-del" title="Hapus">✕</button>
+  `;
+  const renum = () => {
+    box.querySelectorAll(':scope > .dyn-row').forEach((r, i) => {
+      const n = r.querySelector('.dyn-num');
+      if (n) n.textContent = (i + 1) + '.';
+    });
+  };
+  row.querySelector('.btn-del').onclick = () => { row.remove(); renum(); };
+  box.appendChild(row);
+  renum();
+}
+
+function appendBlockRowToEl(box, item = {}) {
+  const row = document.createElement('div');
+  row.className = 'dyn-row dyn-row-col';
+  row.innerHTML = `
+    <div class="dyn-row-head">
+      <span class="dyn-num"></span>
+      <input type="text" class="sec-judul" placeholder="Judul Sub-Bagian..." value="${escapeHtml(item.judul || '')}">
+      <button type="button" class="btn btn-xs btn-outline btn-add-sub">+ Sub-Poin</button>
+      <button type="button" class="btn-del" title="Hapus">✕</button>
+    </div>
+    <div class="sub-points-box"></div>
+  `;
+  const subBox = row.querySelector('.sub-points-box');
+  const addSub = (val = '') => {
+    const sRow = document.createElement('div');
+    sRow.style.display = 'flex';
+    sRow.style.gap = '6px';
+    sRow.innerHTML = `
+      <textarea rows="2" class="sec-sub" placeholder="Tulis rincian sub-bagian / sub-poin...">${escapeHtml(val)}</textarea>
+      <button type="button" class="btn-del" style="padding:4px 8px;">✕</button>
+    `;
+    sRow.querySelector('.btn-del').onclick = () => sRow.remove();
+    subBox.appendChild(sRow);
+  };
+  const renum = () => {
+    box.querySelectorAll(':scope > .dyn-row').forEach((r, i) => {
+      const n = r.querySelector('.dyn-num');
+      if (n) n.textContent = (i + 1) + '.';
+    });
+  };
+  row.querySelector('.btn-add-sub').onclick = () => addSub('');
+  row.querySelector('.btn-del').onclick = () => { row.remove(); renum(); };
+
+  const subs = Array.isArray(item.subItems) && item.subItems.length ? item.subItems : [''];
+  subs.forEach(s => addSub(s));
+  box.appendChild(row);
+  renum();
+}
+
+function createCustomSectionElement(sec = {}) {
+  const sid = sec.id || ('cs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+  const stype = ['paragraphs', 'list', 'blocks'].includes(sec.type) ? sec.type : 'paragraphs';
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bab-sub-item custom-sub-item';
+  wrap.dataset.subKey = sid;
+  wrap.innerHTML = `
+    <div class="bab-sub-toolbar">
+      <div class="bab-sub-title-wrap">
+        <span class="bab-sub-letter">E.</span>
+        <strong class="cs-head-preview">${escapeHtml(sec.title || 'Bagian Tambahan Baru')}</strong>
+      </div>
+      <div class="inline-controls">
+        <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+        <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+        <button type="button" class="btn-xs btn-del btn-del-custom-sec" title="Hapus Bagian Ini">✕ Hapus</button>
+      </div>
+    </div>
+    <div class="custom-sub-meta">
+      <div>
+        <small class="muted"><b>Judul Bagian / Poin *</b></small>
+        <input type="text" class="cs-title" placeholder="Contoh: Ruang Lingkup / Kendala / Tindak Lanjut" value="${escapeHtml(sec.title || '')}">
+      </div>
+      <div>
+        <small class="muted"><b>Format Isi</b></small>
+        <select class="cs-type">
+          <option value="paragraphs" ${stype === 'paragraphs' ? 'selected' : ''}>Paragraf Narasi</option>
+          <option value="list" ${stype === 'list' ? 'selected' : ''}>Daftar Poin Bernomor (1, 2, 3)</option>
+          <option value="blocks" ${stype === 'blocks' ? 'selected' : ''}>Judul Sub-Bagian &amp; Sub-Poin</option>
+        </select>
+      </div>
+    </div>
+    <div class="cs-body-paragraphs">
+      <textarea class="cs-text" rows="4" placeholder="Tulis paragraf uraian (pisahkan antar paragraf dengan Enter)...">${escapeHtml(sec.text || '')}</textarea>
+    </div>
+    <div class="cs-body-list hidden">
+      <input type="text" class="intro-input cs-list-intro" placeholder="Kalimat pengantar (opsional)..." value="${escapeHtml(sec.type === 'list' ? (sec.intro || '') : '')}">
+      <div class="dynamic-list cs-list-box"></div>
+      <div style="margin-top:8px;">
+        <button type="button" class="btn btn-xs btn-secondary btn-cs-add-point">+ Tambah Poin</button>
+      </div>
+    </div>
+    <div class="cs-body-blocks hidden">
+      <input type="text" class="intro-input cs-blocks-intro" placeholder="Kalimat pengantar (opsional)..." value="${escapeHtml(sec.type === 'blocks' ? (sec.intro || '') : '')}">
+      <div class="dynamic-list cs-blocks-box"></div>
+      <div style="margin-top:8px;">
+        <button type="button" class="btn btn-xs btn-secondary btn-cs-add-block">+ Tambah Sub-Bagian</button>
+      </div>
+    </div>
+  `;
+
+  const titleInp = wrap.querySelector('.cs-title');
+  const titlePrev = wrap.querySelector('.cs-head-preview');
+  const typeSel = wrap.querySelector('.cs-type');
+  const pBody = wrap.querySelector('.cs-body-paragraphs');
+  const lBody = wrap.querySelector('.cs-body-list');
+  const bBody = wrap.querySelector('.cs-body-blocks');
+  const lBox = wrap.querySelector('.cs-list-box');
+  const bBox = wrap.querySelector('.cs-blocks-box');
+
+  const syncTypeView = () => {
+    const t = typeSel.value;
+    pBody.classList.toggle('hidden', t !== 'paragraphs');
+    lBody.classList.toggle('hidden', t !== 'list');
+    bBody.classList.toggle('hidden', t !== 'blocks');
+    if (t === 'list' && !lBox.children.length) appendSimpleRowToEl(lBox, 'Tulis poin...');
+    if (t === 'blocks' && !bBox.children.length) appendBlockRowToEl(bBox, {});
+  };
+
+  titleInp.addEventListener('input', () => {
+    titlePrev.textContent = titleInp.value.trim() || 'Bagian Tambahan Baru';
+  });
+  typeSel.addEventListener('change', syncTypeView);
+  wrap.querySelector('.btn-cs-add-point').onclick = () => appendSimpleRowToEl(lBox, 'Tulis poin...');
+  wrap.querySelector('.btn-cs-add-block').onclick = () => appendBlockRowToEl(bBox, {});
+  wrap.querySelector('.btn-del-custom-sec').onclick = () => {
+    wrap.remove();
+    refreshAllBabSectionLetters();
+  };
+
+  if (Array.isArray(sec.items) && sec.items.length) {
+    sec.items.forEach(it => appendSimpleRowToEl(lBox, 'Tulis poin...', it));
+  }
+  if (Array.isArray(sec.blocks) && sec.blocks.length) {
+    sec.blocks.forEach(bl => appendBlockRowToEl(bBox, bl));
+  }
+  syncTypeView();
+  return wrap;
+}
+
+window.addCustomSectionToBab = function (babNum, sec = {}) {
+  const list = document.getElementById(`bab-${babNum}-sections`);
+  if (!list) return;
+  list.appendChild(createCustomSectionElement(sec));
+  refreshAllBabSectionLetters();
+};
+
+window.addExtraBabCard = function (bab = {}) {
+  const container = document.getElementById('extra-babs-container');
+  if (!container) return;
+  const bid = bab.id || ('bab_extra_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5));
+
+  const card = document.createElement('div');
+  card.className = 'card card-3d extra-bab-card';
+  card.dataset.extraBabId = bid;
+  card.innerHTML = `
+    <div class="card-header">
+      <div class="inline-controls" style="flex:1 1 280px;">
+        <strong class="extra-bab-roman" style="color:#0f766e;">BAB V —</strong>
+        <input type="text" class="extra-bab-title extra-bab-head-input" placeholder="JUDUL BAB TAMBAHAN (mis: EVALUASI & TINDAK LANJUT)" value="${escapeHtml(bab.title || '')}">
+      </div>
+      <div class="inline-controls">
+        <button type="button" class="btn btn-sm btn-primary btn-eb-add-sec">+ Tambah Bagian / Poin</button>
+        <button type="button" class="btn-xs btn-outline" onclick="moveExtraBabCard(this, -1)" title="Geser BAB ke Atas">↑</button>
+        <button type="button" class="btn-xs btn-outline" onclick="moveExtraBabCard(this, 1)" title="Geser BAB ke Bawah">↓</button>
+        <button type="button" class="btn-xs btn-del btn-eb-del">✕ Hapus BAB</button>
+      </div>
+    </div>
+    <div class="bab-sections-list extra-bab-sections"></div>
+  `;
+
+  const secList = card.querySelector('.extra-bab-sections');
+  card.querySelector('.btn-eb-add-sec').onclick = () => {
+    secList.appendChild(createCustomSectionElement({}));
+    refreshAllBabSectionLetters();
+  };
+  card.querySelector('.btn-eb-del').onclick = () => {
+    if (!confirm('Hapus BAB tambahan ini beserta seluruh bagiannya?')) return;
+    card.remove();
+    refreshAllBabSectionLetters();
+  };
+
+  container.appendChild(card);
+  const subs = Array.isArray(bab.subs) && bab.subs.length ? bab.subs : [{}];
+  subs.forEach(s => secList.appendChild(createCustomSectionElement(s)));
+  refreshAllBabSectionLetters();
+};
+
+function readCustomSectionFromEl(el) {
+  const id = el.dataset.subKey || ('cs_' + Date.now());
+  const title = el.querySelector('.cs-title')?.value.trim() || '';
+  const type = el.querySelector('.cs-type')?.value || 'paragraphs';
+  const text = el.querySelector('.cs-text')?.value.trim() || '';
+  const intro = type === 'list'
+    ? (el.querySelector('.cs-list-intro')?.value.trim() || '')
+    : (type === 'blocks' ? (el.querySelector('.cs-blocks-intro')?.value.trim() || '') : '');
+
+  const items = [];
+  el.querySelectorAll('.cs-list-box > .dyn-row textarea').forEach(t => {
+    if (t.value.trim()) items.push(t.value.trim());
+  });
+
+  const blocks = [];
+  el.querySelectorAll('.cs-blocks-box > .dyn-row').forEach(r => {
+    const judul = r.querySelector('.sec-judul')?.value.trim() || '';
+    const subItems = [];
+    r.querySelectorAll('.sec-sub').forEach(t => { if (t.value.trim()) subItems.push(t.value.trim()); });
+    if (judul || subItems.length) blocks.push({ judul, subItems });
+  });
+
+  const hasContent = (type === 'paragraphs' && !!text)
+    || (type === 'list' && items.length > 0)
+    || (type === 'blocks' && blocks.length > 0);
+  if (!title && !hasContent) return null;
+  return { id, title: title || 'Bagian Tambahan', type, text, intro, items, blocks };
+}
+
+function collectDynamicBabStructure() {
+  const babSectionOrders = {};
+  const customSections = {};
+
+  ['1', '2', '3', '4'].forEach(b => {
+    const list = document.getElementById(`bab-${b}-sections`);
+    if (!list) return;
+    const order = [];
+    const customs = [];
+    list.querySelectorAll(':scope > .bab-sub-item').forEach(el => {
+      const key = el.dataset.subKey;
+      if (el.classList.contains('custom-sub-item')) {
+        const parsed = readCustomSectionFromEl(el);
+        if (parsed) {
+          order.push(parsed.id);
+          customs.push(parsed);
+        }
+      } else if (key) {
+        order.push(key);
+      }
+    });
+    babSectionOrders[b] = order;
+    customSections[b] = customs;
+  });
+
+  const extraBabs = [];
+  document.querySelectorAll('#extra-babs-container > .extra-bab-card').forEach(card => {
+    const id = card.dataset.extraBabId || ('bab_extra_' + Date.now());
+    const title = card.querySelector('.extra-bab-title')?.value.trim() || '';
+    const subs = [];
+    card.querySelectorAll('.extra-bab-sections > .bab-sub-item').forEach(el => {
+      const parsed = readCustomSectionFromEl(el);
+      if (parsed) subs.push(parsed);
+    });
+    if (title || subs.length) {
+      extraBabs.push({ id, title: (title || 'BAGIAN TAMBAHAN').toUpperCase(), subs });
+    }
+  });
+
+  return { babSectionOrders, customSections, extraBabs };
+}
+
+function resetDynamicBabSections() {
+  ['1', '2', '3', '4'].forEach(b => {
+    const list = document.getElementById(`bab-${b}-sections`);
+    if (!list) return;
+    list.querySelectorAll(':scope > .custom-sub-item').forEach(el => el.remove());
+    // Kembalikan urutan standar BAB I-IV
+    (DEFAULT_BAB_ORDER[b] || []).forEach(key => {
+      const stdEl = list.querySelector(`:scope > .bab-sub-item[data-sub-key="${key}"]`);
+      if (stdEl) list.appendChild(stdEl);
+    });
+  });
+  const ebCont = document.getElementById('extra-babs-container');
+  if (ebCont) ebCont.innerHTML = '';
+  refreshAllBabSectionLetters();
+}
+
+function applyDynamicBabStructureToForm(report) {
+  resetDynamicBabSections();
+  const csMap = (report && report.customSections && typeof report.customSections === 'object') ? report.customSections : {};
+  const ordMap = (report && report.babSectionOrders && typeof report.babSectionOrders === 'object') ? report.babSectionOrders : {};
+
+  ['1', '2', '3', '4'].forEach(b => {
+    const list = document.getElementById(`bab-${b}-sections`);
+    if (!list) return;
+    const customs = Array.isArray(csMap[b]) ? csMap[b] : [];
+    customs.forEach(s => list.appendChild(createCustomSectionElement(s)));
+
+    const order = Array.isArray(ordMap[b]) ? ordMap[b] : [];
+    if (order.length) {
+      order.forEach(key => {
+        const el = list.querySelector(`:scope > .bab-sub-item[data-sub-key="${CSS.escape(key)}"]`);
+        if (el) list.appendChild(el);
+      });
+    }
+  });
+
+  if (report && Array.isArray(report.extraBabs)) {
+    report.extraBabs.forEach(eb => window.addExtraBabCard(eb));
+  }
+  refreshAllBabSectionLetters();
+}
+
 window.addPesertaRow = function (p = {}) {
   const tbody = document.getElementById('peserta-tbody');
   const defaultNominal = parseNumberFormatted(document.getElementById('rep-nominal-default').value) || '';
@@ -2125,6 +2492,123 @@ function parseBlocksFromExcelCell(text) {
   return blocks;
 }
 
+function serializeCustomSectionsForExcel(arr) {
+  return (arr || []).map((s, idx) => {
+    const sid = s.id || (`cs_${idx + 1}`);
+    const typeMap = { paragraphs: 'paragraf', list: 'poin', blocks: 'subbagian' };
+    const tLabel = typeMap[s.type] || 'paragraf';
+    const lines = [`## ${String(s.title || '').trim()} | ${tLabel} | id:${sid}`];
+    if (s.type === 'paragraphs') {
+      if (s.text) lines.push(String(s.text).trim());
+    } else if (s.type === 'list') {
+      if (s.intro) lines.push('Pengantar: ' + String(s.intro).trim());
+      (s.items || []).forEach(it => { if (String(it || '').trim()) lines.push(String(it).trim()); });
+    } else if (s.type === 'blocks') {
+      if (s.intro) lines.push('Pengantar: ' + String(s.intro).trim());
+      (s.blocks || []).forEach(b => {
+        const subs = (b.subItems || []).map(x => String(x || '').trim()).filter(Boolean);
+        if (subs.length) lines.push(`${String(b.judul || '').trim()} | ${subs.join(' ; ')}`);
+        else if (String(b.judul || '').trim()) lines.push(String(b.judul).trim());
+      });
+    }
+    return lines.join('\n');
+  }).join('\n===\n');
+}
+
+function parseCustomSectionsFromExcelCell(cellText, prefix = 'cs') {
+  const raw = String(cellText || '').trim();
+  if (!raw) return [];
+  const chunks = raw.split(/\r?\n\s*===\s*\r?\n/);
+  const out = [];
+  chunks.forEach((ch, idx) => {
+    const lines = ch.split(/\r?\n/);
+    while (lines.length && !lines[0].trim()) lines.shift();
+    if (!lines.length) return;
+    let header = lines[0].trim();
+    let bodyLines = lines.slice(1);
+    if (header.startsWith('##')) header = header.slice(2).trim();
+    const parts = header.split('|').map(p => p.trim());
+    const title = parts[0] || `Bagian Tambahan ${idx + 1}`;
+    const rawType = (parts[1] || 'paragraf').toLowerCase();
+    let sid = '';
+    for (let i = 1; i < parts.length; i++) {
+      if (parts[i].toLowerCase().startsWith('id:')) sid = parts[i].slice(3).trim();
+    }
+    if (!sid) sid = `${prefix}_${idx + 1}`;
+    const type = /poin|list/.test(rawType) ? 'list' : (/sub|block/.test(rawType) ? 'blocks' : 'paragraphs');
+
+    let intro = '';
+    if ((type === 'list' || type === 'blocks') && bodyLines.length && /^pengantar\s*:/i.test(bodyLines[0].trim())) {
+      intro = bodyLines[0].trim().replace(/^pengantar\s*:\s*/i, '');
+      bodyLines = bodyLines.slice(1);
+    }
+
+    const obj = { id: sid, title, type, text: '', intro, items: [], blocks: [] };
+    if (type === 'paragraphs') {
+      obj.text = bodyLines.join('\n').trim();
+    } else if (type === 'list') {
+      obj.items = parseMultilineListFromCell(bodyLines.join('\n'));
+    } else if (type === 'blocks') {
+      obj.blocks = parseBlocksFromExcelCell(bodyLines.join('\n'));
+    }
+    out.push(obj);
+  });
+  return out;
+}
+
+function serializeExtraBabsForExcel(extraBabs) {
+  return (extraBabs || []).map((eb, idx) => {
+    const title = String(eb.title || `BAB TAMBAHAN ${idx + 1}`).trim();
+    const subsStr = serializeCustomSectionsForExcel(eb.subs || []);
+    return `# BAB: ${title}\n${subsStr}`;
+  }).join('\n###\n');
+}
+
+function parseExtraBabsFromExcelCell(cellText) {
+  const raw = String(cellText || '').trim();
+  if (!raw) return [];
+  const babChunks = raw.split(/\r?\n\s*###\s*\r?\n/);
+  const out = [];
+  babChunks.forEach((chunk, bi) => {
+    const lines = chunk.split(/\r?\n/);
+    while (lines.length && !lines[0].trim()) lines.shift();
+    if (!lines.length) return;
+    let babTitle = `BAB TAMBAHAN ${bi + 1}`;
+    let rest = lines;
+    if (/^#\s*BAB\s*:/i.test(lines[0].trim())) {
+      babTitle = lines[0].trim().replace(/^#\s*BAB\s*:\s*/i, '').trim() || babTitle;
+      rest = lines.slice(1);
+    }
+    const subs = parseCustomSectionsFromExcelCell(rest.join('\n'), `eb${bi + 1}_s`);
+    if (babTitle || subs.length) {
+      out.push({ id: `bab_extra_${bi + 1}`, title: babTitle.toUpperCase(), subs });
+    }
+  });
+  return out;
+}
+
+function serializeBabOrdersForExcel(orders) {
+  if (!orders || typeof orders !== 'object') return '';
+  const lines = [];
+  ['1', '2', '3', '4'].forEach(k => {
+    if (Array.isArray(orders[k]) && orders[k].length) {
+      lines.push(`BAB${k}: ${orders[k].join(', ')}`);
+    }
+  });
+  return lines.join('\n');
+}
+
+function parseBabOrdersFromExcelCell(cellText) {
+  const out = {};
+  String(cellText || '').split(/\r?\n/).forEach(ln => {
+    const m = ln.trim().match(/^BAB\s*([1-4])\s*:\s*(.+)$/i);
+    if (m) {
+      out[m[1]] = m[2].split(',').map(x => x.trim()).filter(Boolean);
+    }
+  });
+  return out;
+}
+
 async function downloadReportExcelTemplate() {
   if (!window.ExcelJS) return showToast('Library Excel belum termuat. Refresh halaman.', 'error');
 
@@ -2157,6 +2641,12 @@ async function downloadReportExcelTemplate() {
     { header: 'Kesimpulan', width: 42 },
     { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
     { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 }
+     { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
+    { header: 'Bagian Tambahan BAB II (Opsional)', width: 44 },
+    { header: 'Bagian Tambahan BAB III (Opsional)', width: 44 },
+    { header: 'Bagian Tambahan BAB IV (Opsional)', width: 44 },
+    { header: 'BAB Tambahan (Setelah BAB IV, Opsional)', width: 46 },
+    { header: 'Urutan Bagian BAB I-IV (Opsional)', width: 38 }
   ];
   ws.columns = cols;
 
@@ -2194,6 +2684,12 @@ async function downloadReportExcelTemplate() {
     'Kegiatan telah terlaksana dengan lancar dan seluruh target pendataan berhasil dicapai tepat waktu.',
     'Rekomendasi kebijakan yang disarankan adalah :',
     'Melaksanakan pemutakhiran data secara berkala setiap bulan.\nMeningkatkan koordinasi antar pengelola unit.'
+     '## Ruang Lingkup | paragraf | id:cs1_1\nKegiatan mencakup seluruh unit kerja pada semester berjalan.',
+    '',
+    '',
+    '',
+    '',
+    'BAB1: latar, cs1_1, dasar, tujuan, manfaat\nBAB2: sasaran, waktu, diagram\nBAB3: kegiatan, konseptual, hasil\nBAB4: kesimpulan, rekomendasi'
   ];
   const r2 = ws.addRow(sampleRow);
   r2.eachCell(c => {
@@ -2215,6 +2711,9 @@ async function downloadReportExcelTemplate() {
     '6. Untuk kolom Diagram Alur, tulis tiap tahap pada baris baru dengan format: JUDUL TAHAP | Deskripsi singkat tahap.',
     '7. Untuk kolom Bab III (Kegiatan Dilaksanakan, Konseptual, Hasil Kegiatan), tulis 1 sub-bagian per baris dengan format: Judul Sub-Bagian | Rincian 1 ; Rincian 2',
     '8. Data SK, PPK, Bendahara, Nominal Default, dan Daftar Peserta tidak perlu diisi di Excel ini karena otomatis diambil dari Kelompok Aktif.'
+     '9. Untuk menambah Bagian/Poin di BAB I–IV, isi kolom "Bagian Tambahan BAB I–IV" dengan format baris 1: ## Judul Bagian | paragraf (atau poin / subbagian) | id:cs1_1 lalu isi di baris berikutnya. Pisahkan jika lebih dari 1 bagian dengan baris ===',
+    '10. Untuk menambah BAB baru setelah BAB IV, awali dengan # BAB: JUDUL BAB lalu bagian di bawahnya memakai format ## Judul Bagian | tipe. Pisahkan antar BAB tambahan dengan baris ###',
+    '11. Untuk mengatur urutan bagian dalam BAB I–IV, isi kolom "Urutan Bagian BAB I-IV" misal: BAB1: latar, cs1_1, dasar, tujuan, manfaat'
   ].forEach(txt => {
     const r = wsHelp.addRow([txt]);
     r.getCell(1).alignment = { wrapText: true };
@@ -2280,6 +2779,12 @@ async function handleExcelAutoImport(file) {
       if (/kesimpulan/.test(h)) return 'kesimpulan';
       if (/pengantar\s*rekomendasi/.test(h)) return 'rekomendasiIntro';
       if (/rekomendasi/.test(h)) return 'rekomendasiKebijakan';
+       if (/bagian\s*tambahan\s*bab\s*(i\b|1\b)/i.test(h)) return 'customBab1';
+    if (/bagian\s*tambahan\s*bab\s*(ii\b|2\b)/i.test(h)) return 'customBab2';
+    if (/bagian\s*tambahan\s*bab\s*(iii\b|3\b)/i.test(h)) return 'customBab3';
+    if (/bagian\s*tambahan\s*bab\s*(iv\b|4\b)/i.test(h)) return 'customBab4';
+    if (/bab\s*tambahan/i.test(h)) return 'extraBabs';
+    if (/urutan\s*bagian/i.test(h)) return 'babSectionOrders';
       return '';
     };
 
@@ -2370,6 +2875,14 @@ async function handleExcelAutoImport(file) {
         kesimpulan: getCellText(row, 'kesimpulan'),
         rekomendasiIntro: getCellText(row, 'rekomendasiIntro'),
         rekomendasiKebijakan: parseMultilineListFromCell(getCellText(row, 'rekomendasiKebijakan')),
+         customSections: {
+        '1': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab1'), 'cs1'),
+        '2': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab2'), 'cs2'),
+        '3': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab3'), 'cs3'),
+        '4': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab4'), 'cs4')
+      },
+      extraBabs: parseExtraBabsFromExcelCell(getCellText(row, 'extraBabs')),
+      babSectionOrders: parseBabOrdersFromExcelCell(getCellText(row, 'babSectionOrders')),
         lampiranFiles: []
       });
     }
@@ -2637,6 +3150,7 @@ function collectReportFromForm() {
     ? document.getElementById('rep-unit-kerja').value.trim()
     : (STATE.user ? STATE.user.unitKerja : '');
   if (normKey(unitVal) === 'administrator pusat') unitVal = '';
+   const dynBabs = collectDynamicBabStructure();
 
   return {
     id: document.getElementById('rep-id').value || '',
@@ -2667,6 +3181,9 @@ function collectReportFromForm() {
     kesimpulan: document.getElementById('rep-kesimpulan').value.trim(),
     rekomendasiIntro: document.getElementById('rep-rekomendasi-intro').value.trim(),
     rekomendasiKebijakan: collectSimpleList('list-rekomendasi'),
+     babSectionOrders: dynBabs.babSectionOrders,
+    customSections: dynBabs.customSections,
+    extraBabs: dynBabs.extraBabs,
     lampiranFiles: STATE.lampiranMedia.map(m => ({ fileId: m.fileId, name: m.name, caption: m.caption || '' })),
     nominalDefault: parseNumberFormatted(document.getElementById('rep-nominal-default').value),
     namaPpk: document.getElementById('rep-nama-ppk').value.trim(),
@@ -2685,7 +3202,8 @@ function resetReportFormForActiveGroup() {
   document.getElementById('rep-id').value = '';
   document.getElementById('edit-mode-badge').textContent = 'Kegiatan Baru';
   ['list-dasar', 'list-tujuan', 'list-manfaat', 'list-sasaran', 'list-waktu', 'list-diagram', 'list-kegiatan', 'list-konseptual', 'list-hasil', 'list-rekomendasi'].forEach(id => {
-    document.getElementById(id).innerHTML = '';
+    resetDynamicBabSections();
+     document.getElementById(id).innerHTML = '';
   });
   const dbCont = document.getElementById('daftar-bayar-container');
   if (dbCont) dbCont.innerHTML = '';
@@ -2782,6 +3300,7 @@ async function populateFormForEdit(report, replaceRoute = false) {
   (report.konseptual || []).forEach(s => window.addSectionBlock('list-konseptual', s));
   (report.hasilKegiatan || []).forEach(s => window.addSectionBlock('list-hasil', s));
   (report.rekomendasiKebijakan || []).forEach(v => window.addSimpleItem('list-rekomendasi', '', v));
+   applyDynamicBabStructureToForm(report);
 
   const dbContEdit = document.getElementById('daftar-bayar-container');
   if (dbContEdit) dbContEdit.innerHTML = '';
@@ -3947,36 +4466,91 @@ function validateBeforePrint(report) {
 
 function buildDynamicChapters(report) {
   const chapters = [];
-  const letters = ['A', 'B', 'C', 'D', 'E'];
+  const csMap = (report.customSections && typeof report.customSections === 'object') ? report.customSections : {};
+  const ordMap = (report.babSectionOrders && typeof report.babSectionOrders === 'object') ? report.babSectionOrders : {};
 
-  const b1 = [];
-  if (report.latarBelakang) b1.push({ key: 'latar', title: 'Latar Belakang', type: 'paragraphs', text: report.latarBelakang });
-  if ((report.dasarKegiatan || []).length) b1.push({ key: 'dasar', title: 'Dasar Kegiatan', type: 'list', intro: report.dasarIntro, items: report.dasarKegiatan });
-  if ((report.tujuanKegiatan || []).length) b1.push({ key: 'tujuan', title: 'Tujuan Kegiatan', type: 'list', intro: report.tujuanIntro, items: report.tujuanKegiatan });
-  if ((report.manfaatKegiatan || []).length) b1.push({ key: 'manfaat', title: 'Manfaat Kegiatan', type: 'list', intro: report.manfaatIntro, items: report.manfaatKegiatan });
+  const buildCustomSubObj = (s) => {
+    if (!s) return null;
+    if (s.type === 'paragraphs' && s.text) {
+      return { key: s.id, title: s.title, type: 'paragraphs', text: s.text };
+    }
+    if (s.type === 'list' && Array.isArray(s.items) && s.items.length) {
+      return { key: s.id, title: s.title, type: 'list', intro: s.intro || '', items: s.items };
+    }
+    if (s.type === 'blocks' && Array.isArray(s.blocks) && s.blocks.length) {
+      return { key: s.id, title: s.title, type: 'blocks', intro: s.intro || '', blocks: s.blocks };
+    }
+    return null;
+  };
+
+  const assembleBabSubs = (babKey, stdMap) => {
+    const pool = new Map();
+    Object.keys(stdMap).forEach(k => { if (stdMap[k]) pool.set(k, stdMap[k]); });
+    (Array.isArray(csMap[babKey]) ? csMap[babKey] : []).forEach(s => {
+      const obj = buildCustomSubObj(s);
+      if (obj) pool.set(obj.key, obj);
+    });
+
+    const ordered = [];
+    const used = new Set();
+    const savedOrder = Array.isArray(ordMap[babKey]) && ordMap[babKey].length
+      ? ordMap[babKey]
+      : (DEFAULT_BAB_ORDER[babKey] || []);
+
+    savedOrder.forEach(k => {
+      if (pool.has(k) && !used.has(k)) {
+        ordered.push(pool.get(k));
+        used.add(k);
+      }
+    });
+    pool.forEach((val, k) => {
+      if (!used.has(k)) ordered.push(val);
+    });
+    return ordered;
+  };
+
+  const b1 = assembleBabSubs('1', {
+    latar: report.latarBelakang ? { key: 'latar', title: 'Latar Belakang', type: 'paragraphs', text: report.latarBelakang } : null,
+    dasar: (report.dasarKegiatan || []).length ? { key: 'dasar', title: 'Dasar Kegiatan', type: 'list', intro: report.dasarIntro, items: report.dasarKegiatan } : null,
+    tujuan: (report.tujuanKegiatan || []).length ? { key: 'tujuan', title: 'Tujuan Kegiatan', type: 'list', intro: report.tujuanIntro, items: report.tujuanKegiatan } : null,
+    manfaat: (report.manfaatKegiatan || []).length ? { key: 'manfaat', title: 'Manfaat Kegiatan', type: 'list', intro: report.manfaatIntro, items: report.manfaatKegiatan } : null
+  });
   if (b1.length) chapters.push({ title: 'PENDAHULUAN', subs: b1 });
 
-  const b2 = [];
-  if ((report.sasaranKegiatan || []).length) b2.push({ key: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', intro: report.sasaranIntro, items: report.sasaranKegiatan });
   const validWaktu = (report.waktuTempat || []).filter(w => w.tanggalMulai || w.tempat);
-  if (validWaktu.length) b2.push({ key: 'waktu', title: 'Waktu dan Tempat Pelaksanaan', type: 'waktu', items: validWaktu });
-  if ((report.diagramAlur || []).length) b2.push({ key: 'diagram', title: 'Diagram Alur', type: 'diagram', items: report.diagramAlur, layout: report.diagramLayout || 'vertical' });
+  const b2 = assembleBabSubs('2', {
+    sasaran: (report.sasaranKegiatan || []).length ? { key: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', intro: report.sasaranIntro, items: report.sasaranKegiatan } : null,
+    waktu: validWaktu.length ? { key: 'waktu', title: 'Waktu dan Tempat Pelaksanaan', type: 'waktu', items: validWaktu } : null,
+    diagram: (report.diagramAlur || []).length ? { key: 'diagram', title: 'Diagram Alur', type: 'diagram', items: report.diagramAlur, layout: report.diagramLayout || 'vertical' } : null
+  });
   if (b2.length) chapters.push({ title: 'PELAKSANAAN KEGIATAN', subs: b2 });
 
-  const b3 = [];
-  if ((report.kegiatanDilaksanakan || []).length) b3.push({ key: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', intro: report.kegiatanIntro, blocks: report.kegiatanDilaksanakan });
-  if ((report.konseptual || []).length) b3.push({ key: 'konseptual', title: 'Konseptual', type: 'blocks', intro: report.konseptualIntro, blocks: report.konseptual });
-  if ((report.hasilKegiatan || []).length) b3.push({ key: 'hasil', title: 'Hasil Kegiatan', type: 'blocks', intro: '', blocks: report.hasilKegiatan });
+  const b3 = assembleBabSubs('3', {
+    kegiatan: (report.kegiatanDilaksanakan || []).length ? { key: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', intro: report.kegiatanIntro, blocks: report.kegiatanDilaksanakan } : null,
+    konseptual: (report.konseptual || []).length ? { key: 'konseptual', title: 'Konseptual', type: 'blocks', intro: report.konseptualIntro, blocks: report.konseptual } : null,
+    hasil: (report.hasilKegiatan || []).length ? { key: 'hasil', title: 'Hasil Kegiatan', type: 'blocks', intro: '', blocks: report.hasilKegiatan } : null
+  });
   if (b3.length) chapters.push({ title: 'HASIL PELAKSANAAN KEGIATAN', subs: b3 });
 
-  const b4 = [];
-  if (report.kesimpulan) b4.push({ key: 'kesimpulan', title: 'Kesimpulan', type: 'paragraphs', text: report.kesimpulan });
-  if ((report.rekomendasiKebijakan || []).length) b4.push({ key: 'rekomendasi', title: 'Rekomendasi Kebijakan', type: 'list', intro: report.rekomendasiIntro, items: report.rekomendasiKebijakan });
+  const b4 = assembleBabSubs('4', {
+    kesimpulan: report.kesimpulan ? { key: 'kesimpulan', title: 'Kesimpulan', type: 'paragraphs', text: report.kesimpulan } : null,
+    rekomendasi: (report.rekomendasiKebijakan || []).length ? { key: 'rekomendasi', title: 'Rekomendasi Kebijakan', type: 'list', intro: report.rekomendasiIntro, items: report.rekomendasiKebijakan } : null
+  });
   if (b4.length) chapters.push({ title: 'PENUTUP', subs: b4 });
+
+  // BAB Tambahan setelah BAB IV
+  (Array.isArray(report.extraBabs) ? report.extraBabs : []).forEach(eb => {
+    const subs = (Array.isArray(eb.subs) ? eb.subs : []).map(buildCustomSubObj).filter(Boolean);
+    if (subs.length) {
+      chapters.push({ title: String(eb.title || 'BAGIAN TAMBAHAN').toUpperCase(), subs });
+    }
+  });
 
   chapters.forEach((ch, ci) => {
     ch.babLabel = 'BAB ' + toRomanUpper(ci + 1);
-    ch.subs.forEach((s, si) => { s.letter = letters[si] || String(si + 1); });
+    ch.subs.forEach((s, si) => {
+      s.letter = si < 26 ? String.fromCharCode(65 + si) : String(si + 1);
+    });
   });
   return chapters;
 }
@@ -4461,7 +5035,7 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
 async function generateReportExcel(report) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Laporan Kegiatan');
-  ws.columns = [{ width: 28 }, { width: 85 }];
+  ws.columns = [{ width: 32 }, { width: 85 }];
   const addRow = (k, v, bold = false) => {
     const r = ws.addRow([k, v]);
     r.getCell(1).font = { bold: true };
@@ -4473,17 +5047,27 @@ async function generateReportExcel(report) {
   addRow('Judul Laporan', report.judulLaporan || '-', true);
   if (report.unitKerja && normKey(report.unitKerja) !== 'administrator pusat') addRow('Unit Kerja (Internal)', report.unitKerja);
   addRow('Kelompok SK', `${report.judulSk || '-'} (No. SK: ${report.nomorSk || '-'}, Tgl: ${formatTanggalIndo(report.tanggalSk, false) || '-'})`);
-  if (report.latarBelakang) addRow('Latar Belakang', report.latarBelakang);
-  if ((report.dasarKegiatan || []).length) addRow('Dasar Kegiatan', report.dasarKegiatan.map((x, i) => `${i + 1}. ${x}`).join('\n'));
-  if ((report.tujuanKegiatan || []).length) addRow('Tujuan Kegiatan', report.tujuanKegiatan.map((x, i) => `${i + 1}. ${x}`).join('\n'));
-  if ((report.manfaatKegiatan || []).length) addRow('Manfaat Kegiatan', report.manfaatKegiatan.map((x, i) => `${i + 1}. ${x}`).join('\n'));
-  if ((report.sasaranKegiatan || []).length) addRow('Sasaran Kegiatan', report.sasaranKegiatan.map((x, i) => `${i + 1}. ${x}`).join('\n'));
-  addRow('Waktu & Tempat', (report.waktuTempat || []).map((w, i) => `${i + 1}. ${w.subKegiatan ? w.subKegiatan + ' | ' : ''}${formatTanggalIndo(w.tanggalMulai)}${w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai ? ' s.d. ' + formatTanggalIndo(w.tanggalSelesai) : ''} | ${w.tempat}`).join('\n'));
-  if ((report.kegiatanDilaksanakan || []).length) addRow('Kegiatan Yang Dilaksanakan', report.kegiatanDilaksanakan.map((b, i) => `${i + 1}. ${b.judul}\n   - ${(b.subItems || []).join('\n   - ')}`).join('\n'));
-  if ((report.konseptual || []).length) addRow('Konseptual', report.konseptual.map((b, i) => `${i + 1}. ${b.judul}\n   - ${(b.subItems || []).join('\n   - ')}`).join('\n'));
-  if ((report.hasilKegiatan || []).length) addRow('Hasil Kegiatan', report.hasilKegiatan.map((b, i) => `${i + 1}. ${b.judul}\n   - ${(b.subItems || []).join('\n   - ')}`).join('\n'));
-  if (report.kesimpulan) addRow('Kesimpulan', report.kesimpulan);
-  if ((report.rekomendasiKebijakan || []).length) addRow('Rekomendasi Kebijakan', report.rekomendasiKebijakan.map((x, i) => `${i + 1}. ${x}`).join('\n'));
+
+  const chapters = buildDynamicChapters(report);
+  chapters.forEach(ch => {
+    addRow(ch.babLabel, ch.title, true);
+    ch.subs.forEach(sub => {
+      const label = `${sub.letter}. ${sub.title}`;
+      if (sub.type === 'paragraphs') {
+        addRow(label, sub.text);
+      } else if (sub.type === 'list') {
+        const body = (sub.intro ? sub.intro + '\n' : '') + sub.items.map((x, i) => `${i + 1}. ${x}`).join('\n');
+        addRow(label, body);
+      } else if (sub.type === 'waktu') {
+        addRow(label, sub.items.map((w, i) => `${i + 1}. ${w.subKegiatan ? w.subKegiatan + ' | ' : ''}${formatTanggalIndo(w.tanggalMulai)}${w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai ? ' s.d. ' + formatTanggalIndo(w.tanggalSelesai) : ''} | ${w.tempat}`).join('\n'));
+      } else if (sub.type === 'diagram') {
+        addRow(label, sub.items.map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n'));
+      } else if (sub.type === 'blocks') {
+        const body = (sub.intro ? sub.intro + '\n' : '') + sub.blocks.map((b, i) => `${i + 1}. ${b.judul}${b.subItems && b.subItems.length ? '\n   - ' + b.subItems.join('\n   - ') : ''}`).join('\n');
+        addRow(label, body);
+      }
+    });
+  });
 
   const buf = await wb.xlsx.writeBuffer();
   const safeTitle = (report.judulLaporan || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
@@ -5327,6 +5911,7 @@ async function clearActivityLogsAdmin() {
 
 // ==================== BACKUP DATA KEGIATAN KE EXCEL (SESUAI TEMPLATE UPLOAD) ====================
 function renderBackupDataView() {
+   if (!STATE.user || STATE.user.role !== 'admin') return;
   const container = document.getElementById('backup-groups-container');
   if (!container) return;
 
@@ -5418,6 +6003,7 @@ function updateBackupSelectionUI() {
 }
 
 async function exportReportsBackupExcel(reportIds, fileLabel = '') {
+   if (!STATE.user || STATE.user.role !== 'admin') return;
   if (!window.ExcelJS) return showToast('Library Excel belum termuat.', 'error');
   if (!Array.isArray(reportIds) || !reportIds.length) {
     return showToast('Centang minimal 1 kegiatan terlebih dahulu.', 'warn');
@@ -5462,6 +6048,12 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
       { header: 'Kesimpulan', width: 42 },
       { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
       { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 }
+       { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
+    { header: 'Bagian Tambahan BAB II (Opsional)', width: 44 },
+    { header: 'Bagian Tambahan BAB III (Opsional)', width: 44 },
+    { header: 'Bagian Tambahan BAB IV (Opsional)', width: 44 },
+    { header: 'BAB Tambahan (Setelah BAB IV, Opsional)', width: 46 },
+    { header: 'Urutan Bagian BAB I-IV (Opsional)', width: 38 }
     ];
 
     const head = ws.getRow(1);
@@ -5509,6 +6101,12 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
         r.kesimpulan || '',
         r.rekomendasiIntro || '',
         (r.rekomendasiKebijakan || []).join('\n')
+         serializeCustomSectionsForExcel(r.customSections && r.customSections['1']),
+      serializeCustomSectionsForExcel(r.customSections && r.customSections['2']),
+      serializeCustomSectionsForExcel(r.customSections && r.customSections['3']),
+      serializeCustomSectionsForExcel(r.customSections && r.customSections['4']),
+      serializeExtraBabsForExcel(r.extraBabs),
+      serializeBabOrdersForExcel(r.babSectionOrders)
       ]);
       row.eachCell(c => {
         c.alignment = { vertical: 'top', wrapText: true };
@@ -5953,6 +6551,12 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
   document.getElementById('btn-close-clear-hist').addEventListener('click', closeClearReportHistoryModal);
   document.getElementById('btn-cancel-clear-hist').addEventListener('click', closeClearReportHistoryModal);
   document.getElementById('btn-confirm-clear-hist').addEventListener('click', confirmClearReportHistory);
+
+   // Tambah BAB Baru (Setelah BAB IV) & Refresh Daftar Akun
+  const btnAddExtraBab = document.getElementById('btn-add-extra-bab');
+  if (btnAddExtraBab) btnAddExtraBab.addEventListener('click', () => window.addExtraBabCard({}));
+  const btnRefreshUsers = document.getElementById('btn-refresh-users');
+  if (btnRefreshUsers) btnRefreshUsers.addEventListener('click', () => loadUsersList(false));
 
   initAuthUI();
 });
