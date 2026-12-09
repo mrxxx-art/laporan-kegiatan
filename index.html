@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=4.6">
+  <link rel="stylesheet" href="styles.css?v=4.7">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -389,7 +389,10 @@
             <div class="card card-3d">
               <div class="card-header">
                 <h3>2. Surat Keputusan (Upload Gambar / PDF hingga 100 MB)</h3>
-                <span class="chip">Otomatis mewarisi SK Kelompok (bisa ditambah/ubah khusus kegiatan ini)</span>
+                <div class="inline-controls">
+                  <span class="chip">Otomatis mewarisi SK Kelompok (bisa ditambah/ubah khusus kegiatan ini)</span>
+                  <button type="button" class="btn btn-xs btn-del" id="btn-clear-rep-sk">🗑️ Hilangkan Surat Keputusan</button>
+                </div>
               </div>
               <div class="upload-zone">
                 <input type="file" id="input-sk-files" accept="image/*,.pdf" multiple>
@@ -758,6 +761,7 @@
               <div class="gdb-totals" id="detail-grp-totals"></div>
             </div>
             <div class="gdb-actions">
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-print-sk">📜 Cetak SK Kelompok</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-edit-group">✏️ Edit Kelompok</button>
               <button type="button" class="btn btn-warn btn-sm hidden" id="btn-detail-edit-peserta">👥 Edit Peserta Kegiatan</button>
               <button type="button" class="btn btn-outline btn-sm admin-only hidden" id="btn-detail-clear-history">🧹 Hapus Riwayat Cetak/Edit</button>
@@ -781,11 +785,15 @@
                 <span class="badge badge-blue" id="bulk-selected-count">0 kegiatan dipilih</span>
               </div>
               <div class="inline-controls">
+                <button type="button" class="btn btn-sm btn-primary" id="btn-bulk-print-laporan">🖨️ Cetak Laporan (PDF)</button>
+                <button type="button" class="btn btn-sm btn-secondary" id="btn-bulk-print-hadir">📋 Cetak Daftar Hadir (PDF)</button>
+                <button type="button" class="btn btn-sm btn-warn" id="btn-bulk-print-bayar">💰 Cetak Daftar Bayar (PDF)</button>
+                <button type="button" class="btn btn-sm btn-outline hidden" id="btn-bulk-remove-sk">🚫 Hilangkan SK</button>
                 <button type="button" class="btn btn-sm btn-primary hidden" id="btn-bulk-lock">🔒 Kunci Terpilih</button>
                 <button type="button" class="btn btn-sm btn-secondary hidden" id="btn-bulk-share">👁️ Dapat Diakses Oleh</button>
                 <button type="button" class="btn btn-sm btn-success admin-only hidden" id="btn-bulk-backup-excel">💾 Backup Excel Terpilih</button>
-                <button type="button" class="btn btn-sm btn-warn" id="btn-bulk-move">📦 Pindah Kelompok</button>
-                <button type="button" class="btn btn-sm btn-danger" id="btn-bulk-delete">🗑️ Hapus Terpilih</button>
+                <button type="button" class="btn btn-sm btn-warn hidden" id="btn-bulk-move">📦 Pindah Kelompok</button>
+                <button type="button" class="btn btn-sm btn-danger hidden" id="btn-bulk-delete">🗑️ Hapus Terpilih</button>
                 <button type="button" class="btn btn-sm btn-outline" id="btn-bulk-clear">Batal Pilih</button>
               </div>
             </div>
@@ -1211,6 +1219,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.16" defer></script>
+  <script src="app.js?v=4.17" defer></script>
 </body>
 </html>
