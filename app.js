@@ -6858,13 +6858,13 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
   });
 
   document.getElementById('btn-bulk-clear').addEventListener('click', () => {
-     document.getElementById('btn-bulk-print-laporan').addEventListener('click', handleBulkPrintLaporanPdf);
-  document.getElementById('btn-bulk-print-hadir').addEventListener('click', handleBulkPrintAttendancePdf);
-  document.getElementById('btn-bulk-print-bayar').addEventListener('click', handleBulkPrintPayrollPdf);
-  document.getElementById('btn-bulk-remove-sk').addEventListener('click', handleBulkRemoveSkReports);
     STATE.selectedReportIds.clear();
     renderReportsTable();
   });
+  document.getElementById('btn-bulk-print-laporan').addEventListener('click', handleBulkPrintLaporanPdf);
+  document.getElementById('btn-bulk-print-hadir').addEventListener('click', handleBulkPrintAttendancePdf);
+  document.getElementById('btn-bulk-print-bayar').addEventListener('click', handleBulkPrintPayrollPdf);
+  document.getElementById('btn-bulk-remove-sk').addEventListener('click', handleBulkRemoveSkReports);
   document.getElementById('btn-bulk-lock').addEventListener('click', openBulkLockModal);
    document.getElementById('btn-bulk-share').addEventListener('click', openBulkShareModal);
   document.getElementById('btn-close-share-modal').addEventListener('click', closeBulkShareModal);
