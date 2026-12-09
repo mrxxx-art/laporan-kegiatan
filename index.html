@@ -69,7 +69,7 @@
         <button class="nav-item" data-view="daftar-laporan">
           <span>📚</span> Daftar Laporan
         </button>
-        <button class="nav-item" data-view="backup-data">
+        <button class="nav-item admin-only hidden" data-view="backup-data">
           <span>💾</span> Backup Data
         </button>
         <button class="nav-item admin-only hidden" data-view="admin-users">
@@ -399,118 +399,247 @@
             </div>
 
             <!-- 3. BAB I PENDAHULUAN -->
-            <div class="card card-3d">
-              <div class="card-header"><h3>3. BAB I — Pendahuluan</h3></div>
-              <div class="form-group">
-                <label>Latar Belakang</label>
-                <textarea id="rep-latar-belakang" rows="5" placeholder="Tulis paragraf latar belakang kegiatan (pisahkan antar paragraf dengan Enter)..."></textarea>
-              </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Dasar Kegiatan</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-dasar', 'Contoh: Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.')">+ Tambah Dasar</button>
+            <div class="card card-3d" data-bab-card="1">
+              <div class="card-header">
+                <h3>3. BAB I — Pendahuluan</h3>
+                <div class="inline-controls">
+                  <span class="chip">Urutan bisa diubah (↑/↓)</span>
+                  <button type="button" class="btn btn-sm btn-primary" onclick="addCustomSectionToBab(1)">+ Tambah Bagian / Poin</button>
                 </div>
-                <input type="text" id="rep-dasar-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini didasarkan pada :">
-                <div id="list-dasar" class="dynamic-list"></div>
               </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Tujuan Kegiatan</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-tujuan', 'Tulis poin tujuan kegiatan...')">+ Tambah Tujuan</button>
+              <div id="bab-1-sections" class="bab-sections-list" data-bab="1">
+                <div class="bab-sub-item" data-sub-key="latar">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">A.</span>
+                      <strong>Latar Belakang</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <textarea id="rep-latar-belakang" rows="5" placeholder="Tulis paragraf latar belakang kegiatan (pisahkan antar paragraf dengan Enter)..."></textarea>
                 </div>
-                <input type="text" id="rep-tujuan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini bertujuan untuk :">
-                <div id="list-tujuan" class="dynamic-list"></div>
-              </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Manfaat Kegiatan</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-manfaat', 'Tulis poin manfaat kegiatan...')">+ Tambah Manfaat</button>
+
+                <div class="bab-sub-item" data-sub-key="dasar">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">B.</span>
+                      <strong>Dasar Kegiatan</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSimpleItem('list-dasar', 'Contoh: Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.')">+ Tambah Dasar</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <input type="text" id="rep-dasar-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini didasarkan pada :">
+                  <div id="list-dasar" class="dynamic-list"></div>
                 </div>
-                <input type="text" id="rep-manfaat-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Kegiatan ini memberikan manfaat utama sebagai berikut :">
-                <div id="list-manfaat" class="dynamic-list"></div>
+
+                <div class="bab-sub-item" data-sub-key="tujuan">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">C.</span>
+                      <strong>Tujuan Kegiatan</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSimpleItem('list-tujuan', 'Tulis poin tujuan kegiatan...')">+ Tambah Tujuan</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <input type="text" id="rep-tujuan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini bertujuan untuk :">
+                  <div id="list-tujuan" class="dynamic-list"></div>
+                </div>
+
+                <div class="bab-sub-item" data-sub-key="manfaat">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">D.</span>
+                      <strong>Manfaat Kegiatan</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSimpleItem('list-manfaat', 'Tulis poin manfaat kegiatan...')">+ Tambah Manfaat</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <input type="text" id="rep-manfaat-intro" class="intro-input" placeholder="Kalimat pengantar (opsional), mis: Kegiatan ini memberikan manfaat utama sebagai berikut :">
+                  <div id="list-manfaat" class="dynamic-list"></div>
+                </div>
               </div>
             </div>
 
             <!-- 4. BAB II PELAKSANAAN -->
-            <div class="card card-3d">
+            <div class="card card-3d" data-bab-card="2">
               <div class="card-header">
                 <h3>4. BAB II — Pelaksanaan Kegiatan</h3>
-                <span class="chip chip-warn">Waktu &amp; Tempat WAJIB diisi saat cetak</span>
-              </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Sasaran Kegiatan</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-sasaran', 'Tulis poin sasaran kegiatan...')">+ Tambah Sasaran</button>
+                <div class="inline-controls">
+                  <span class="chip chip-warn">Waktu &amp; Tempat WAJIB diisi saat cetak</span>
+                  <button type="button" class="btn btn-sm btn-primary" onclick="addCustomSectionToBab(2)">+ Tambah Bagian / Poin</button>
                 </div>
-                <input type="text" id="rep-sasaran-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
-                <div id="list-sasaran" class="dynamic-list"></div>
               </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Waktu dan Tempat Pelaksanaan <span class="req">*Wajib saat cetak</span></label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addWaktuItem()">+ Tambah Waktu &amp; Tempat</button>
-                </div>
-                <div id="list-waktu" class="dynamic-list"></div>
-              </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Diagram Alur Otomatis</label>
-                  <div class="inline-controls">
-                    <select id="rep-diagram-layout" onchange="renderFlowchartPreview()">
-                      <option value="vertical">Tata Letak: Vertikal (Atas ke Bawah)</option>
-                      <option value="zigzag">Tata Letak: 2 Kolom Alur Ular (Zig-Zag)</option>
-                    </select>
-                    <button type="button" class="btn btn-sm btn-secondary" onclick="addDiagramItem()">+ Tambah Tahap</button>
+              <div id="bab-2-sections" class="bab-sections-list" data-bab="2">
+                <div class="bab-sub-item" data-sub-key="sasaran">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">A.</span>
+                      <strong>Sasaran Kegiatan</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSimpleItem('list-sasaran', 'Tulis poin sasaran kegiatan...')">+ Tambah Sasaran</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
                   </div>
+                  <input type="text" id="rep-sasaran-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                  <div id="list-sasaran" class="dynamic-list"></div>
                 </div>
-                <div id="list-diagram" class="dynamic-list"></div>
-                <div id="flowchart-preview-box" class="flowchart-preview hidden"></div>
+
+                <div class="bab-sub-item" data-sub-key="waktu">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">B.</span>
+                      <strong>Waktu dan Tempat Pelaksanaan <span class="req">*Wajib saat cetak</span></strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addWaktuItem()">+ Tambah Waktu &amp; Tempat</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <div id="list-waktu" class="dynamic-list"></div>
+                </div>
+
+                <div class="bab-sub-item" data-sub-key="diagram">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">C.</span>
+                      <strong>Diagram Alur Otomatis</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <select id="rep-diagram-layout" onchange="renderFlowchartPreview()" style="width:auto;">
+                        <option value="vertical">Tata Letak: Vertikal (Atas ke Bawah)</option>
+                        <option value="zigzag">Tata Letak: 2 Kolom Alur Ular (Zig-Zag)</option>
+                      </select>
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addDiagramItem()">+ Tambah Tahap</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <div id="list-diagram" class="dynamic-list"></div>
+                  <div id="flowchart-preview-box" class="flowchart-preview hidden"></div>
+                </div>
               </div>
             </div>
 
             <!-- 5. BAB III HASIL PELAKSANAAN -->
-            <div class="card card-3d">
-              <div class="card-header"><h3>5. BAB III — Hasil Pelaksanaan Kegiatan</h3></div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Kegiatan Yang Dilaksanakan (Judul &amp; Sub-Judul / Poin)</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-kegiatan')">+ Tambah Judul Kegiatan</button>
+            <div class="card card-3d" data-bab-card="3">
+              <div class="card-header">
+                <h3>5. BAB III — Hasil Pelaksanaan Kegiatan</h3>
+                <div class="inline-controls">
+                  <span class="chip">Urutan bisa diubah (↑/↓)</span>
+                  <button type="button" class="btn btn-sm btn-primary" onclick="addCustomSectionToBab(3)">+ Tambah Bagian / Poin</button>
                 </div>
-                <input type="text" id="rep-kegiatan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
-                <div id="list-kegiatan" class="dynamic-list"></div>
               </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Konseptual (Judul &amp; Uraian / Sub-Judul)</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-konseptual')">+ Tambah Konseptual</button>
+              <div id="bab-3-sections" class="bab-sections-list" data-bab="3">
+                <div class="bab-sub-item" data-sub-key="kegiatan">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">A.</span>
+                      <strong>Kegiatan Yang Dilaksanakan (Judul &amp; Sub-Judul / Poin)</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSectionBlock('list-kegiatan')">+ Tambah Judul Kegiatan</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <input type="text" id="rep-kegiatan-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                  <div id="list-kegiatan" class="dynamic-list"></div>
                 </div>
-                <input type="text" id="rep-konseptual-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
-                <div id="list-konseptual" class="dynamic-list"></div>
-              </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Hasil Kegiatan (Judul &amp; Sub-Judul / Poin Hasil)</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSectionBlock('list-hasil')">+ Tambah Hasil Kegiatan</button>
+
+                <div class="bab-sub-item" data-sub-key="konseptual">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">B.</span>
+                      <strong>Konseptual (Judul &amp; Uraian / Sub-Judul)</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSectionBlock('list-konseptual')">+ Tambah Konseptual</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <input type="text" id="rep-konseptual-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                  <div id="list-konseptual" class="dynamic-list"></div>
                 </div>
-                <div id="list-hasil" class="dynamic-list"></div>
+
+                <div class="bab-sub-item" data-sub-key="hasil">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">C.</span>
+                      <strong>Hasil Kegiatan (Judul &amp; Sub-Judul / Poin Hasil)</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSectionBlock('list-hasil')">+ Tambah Hasil Kegiatan</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <div id="list-hasil" class="dynamic-list"></div>
+                </div>
               </div>
             </div>
 
             <!-- 6. BAB IV PENUTUP -->
-            <div class="card card-3d">
-              <div class="card-header"><h3>6. BAB IV — Penutup</h3></div>
-              <div class="form-group">
-                <label>Kesimpulan</label>
-                <textarea id="rep-kesimpulan" rows="4" placeholder="Tulis paragraf kesimpulan kegiatan..."></textarea>
-              </div>
-              <div class="sub-block">
-                <div class="sub-header">
-                  <label>Rekomendasi Kebijakan</label>
-                  <button type="button" class="btn btn-sm btn-secondary" onclick="addSimpleItem('list-rekomendasi', 'Tulis poin rekomendasi kebijakan...')">+ Tambah Rekomendasi</button>
+            <div class="card card-3d" data-bab-card="4">
+              <div class="card-header">
+                <h3>6. BAB IV — Penutup</h3>
+                <div class="inline-controls">
+                  <span class="chip">Urutan bisa diubah (↑/↓)</span>
+                  <button type="button" class="btn btn-sm btn-primary" onclick="addCustomSectionToBab(4)">+ Tambah Bagian / Poin</button>
                 </div>
-                <input type="text" id="rep-rekomendasi-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
-                <div id="list-rekomendasi" class="dynamic-list"></div>
               </div>
+              <div id="bab-4-sections" class="bab-sections-list" data-bab="4">
+                <div class="bab-sub-item" data-sub-key="kesimpulan">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">A.</span>
+                      <strong>Kesimpulan</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <textarea id="rep-kesimpulan" rows="4" placeholder="Tulis paragraf kesimpulan kegiatan..."></textarea>
+                </div>
+
+                <div class="bab-sub-item" data-sub-key="rekomendasi">
+                  <div class="bab-sub-toolbar">
+                    <div class="bab-sub-title-wrap">
+                      <span class="bab-sub-letter">B.</span>
+                      <strong>Rekomendasi Kebijakan</strong>
+                    </div>
+                    <div class="inline-controls">
+                      <button type="button" class="btn btn-xs btn-secondary" onclick="addSimpleItem('list-rekomendasi', 'Tulis poin rekomendasi kebijakan...')">+ Tambah Rekomendasi</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
+                      <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, 1)" title="Geser ke Bawah">↓</button>
+                    </div>
+                  </div>
+                  <input type="text" id="rep-rekomendasi-intro" class="intro-input" placeholder="Kalimat pengantar (opsional)...">
+                  <div id="list-rekomendasi" class="dynamic-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 6B. BAB TAMBAHAN DINAMIS (OPSIONAL, SETELAH BAB IV) -->
+            <div id="extra-babs-container" class="extra-babs-stack"></div>
+            <div style="margin-bottom:18px;text-align:right;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-add-extra-bab">+ Tambah BAB Baru (Setelah BAB IV)</button>
             </div>
 
             <!-- 7. LAMPIRAN -->
@@ -653,7 +782,7 @@
               </div>
               <div class="inline-controls">
                 <button type="button" class="btn btn-sm btn-primary hidden" id="btn-bulk-lock">🔒 Kunci Terpilih</button>
-                <button type="button" class="btn btn-sm btn-success" id="btn-bulk-backup-excel">💾 Backup Excel Terpilih</button>
+                <button type="button" class="btn btn-sm btn-success admin-only hidden" id="btn-bulk-backup-excel">💾 Backup Excel Terpilih</button>
                 <button type="button" class="btn btn-sm btn-warn" id="btn-bulk-move">📦 Pindah Kelompok</button>
                 <button type="button" class="btn btn-sm btn-danger" id="btn-bulk-delete">🗑️ Hapus Terpilih</button>
                 <button type="button" class="btn btn-sm btn-outline" id="btn-bulk-clear">Batal Pilih</button>
