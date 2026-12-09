@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=4.7">
+  <link rel="stylesheet" href="styles.css?v=4.8">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -141,11 +141,14 @@
             </div>
           </div>
 
-          <!-- FORM BUAT / EDIT KELOMPOK -->
-          <div class="card card-3d" id="group-form-card">
+          <!-- FORM BUAT / EDIT KELOMPOK (HANYA MUNCUL SAAT KLIK + BUAT KELOMPOK BARU / EDIT) -->
+          <div class="card card-3d hidden" id="group-form-card">
             <div class="card-header">
               <h3 id="group-form-title">✨ Buat Kelompok Laporan Baru</h3>
-              <span class="chip">Diisi 1 kali di awal — otomatis dipakai seluruh kegiatan di dalamnya</span>
+              <div class="inline-controls">
+                <span class="chip">Diisi 1 kali di awal — otomatis dipakai seluruh kegiatan di dalamnya</span>
+                <button type="button" class="btn btn-xs btn-del" id="btn-close-group-form" title="Tutup Formulir">✕ Tutup</button>
+              </div>
             </div>
 
             <form id="group-form">
@@ -761,6 +764,7 @@
               <div class="gdb-totals" id="detail-grp-totals"></div>
             </div>
             <div class="gdb-actions">
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-lock-group">🔒 Kunci Kelompok</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-print-sk">📜 Cetak SK Kelompok</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-edit-group">✏️ Edit Kelompok</button>
               <button type="button" class="btn btn-warn btn-sm hidden" id="btn-detail-edit-peserta">👥 Edit Peserta Kegiatan</button>
@@ -1219,6 +1223,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.17" defer></script>
+  <script src="app.js?v=4.18" defer></script>
 </body>
 </html>
