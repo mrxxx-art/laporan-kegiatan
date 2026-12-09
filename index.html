@@ -782,6 +782,7 @@
               </div>
               <div class="inline-controls">
                 <button type="button" class="btn btn-sm btn-primary hidden" id="btn-bulk-lock">🔒 Kunci Terpilih</button>
+                <button type="button" class="btn btn-sm btn-secondary hidden" id="btn-bulk-share">👁️ Dapat Diakses Oleh</button>
                 <button type="button" class="btn btn-sm btn-success admin-only hidden" id="btn-bulk-backup-excel">💾 Backup Excel Terpilih</button>
                 <button type="button" class="btn btn-sm btn-warn" id="btn-bulk-move">📦 Pindah Kelompok</button>
                 <button type="button" class="btn btn-sm btn-danger" id="btn-bulk-delete">🗑️ Hapus Terpilih</button>
@@ -1163,6 +1164,53 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.15" defer></script>
+  <!-- MODAL ATUR AKSES LIHAT KEGIATAN (DAPAT DIAKSES / DILIHAT OLEH) -->
+  <div id="modal-report-share" class="overlay hidden">
+    <div class="modal-card card-3d">
+      <div class="card-header">
+        <div>
+          <h3>👁️ Dapat Diakses / Dilihat Oleh</h3>
+          <small class="muted" id="share-modal-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-share-modal">✕</button>
+      </div>
+
+      <div class="move-info-note" style="margin-bottom:12px;">
+        ℹ️ Pilih <b>Unit Kerja</b> dan/atau <b>User</b> yang diizinkan melihat serta mencetak kegiatan terpilih. Kosongkan semua centang lalu simpan jika ingin mencabut akses berbagi.
+      </div>
+
+      <div class="form-group" style="margin-bottom:10px;">
+        <input type="text" id="search-share-targets" placeholder="Cari nama unit kerja atau nama user...">
+      </div>
+
+      <div class="sub-block" style="margin-top:8px;padding-top:10px;">
+        <div class="sub-header">
+          <label>🏢 Unit Kerja yang Dapat Melihat</label>
+        </div>
+        <div id="bulk-share-units-list" class="check-pills">
+          <small class="muted">Memuat daftar unit kerja...</small>
+        </div>
+      </div>
+
+      <div class="sub-block">
+        <div class="sub-header">
+          <label>👤 User Tertentu yang Dapat Melihat</label>
+        </div>
+        <div id="bulk-share-users-list" class="check-pills" style="max-height:200px;overflow-y:auto;">
+          <small class="muted">Memuat daftar user...</small>
+        </div>
+      </div>
+
+      <div class="form-footer-bar" style="justify-content:space-between;gap:8px;margin-top:16px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-outline" id="btn-clear-share-picks">Kosongkan Pilihan</button>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-outline" id="btn-cancel-share-modal">Batal</button>
+          <button type="button" class="btn btn-primary" id="btn-save-share-settings">💾 Simpan Akses Lihat</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=4.16" defer></script>
 </body>
 </html>
