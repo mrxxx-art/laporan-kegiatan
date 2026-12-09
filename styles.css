@@ -859,3 +859,10 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 @media (max-width: 768px) {
   .custom-sub-meta { grid-template-columns: 1fr; }
 }
+
+/* ================= STATUS AKSES LIHAT (BERBAGI KEGIATAN) ================= */
+.ket-share {
+  background: #f0fdfa;
+  border-color: #99f6e4;
+  color: #0f766e;
+}
