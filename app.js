@@ -5763,7 +5763,7 @@ function appendPayrollToDoc(doc, meta, rows, isFirstReport = true) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(chosenCompact ? 8.6 : 9);
   doc.text('Setuju Dibayar', 34, sigY);
-  doc.text('Pejabat Pembuat Komitmen', 34, sigY + 4.3);
+  doc.text('Pejabat Pembuat Komitmen,', 34, sigY + 4.3);
   doc.text(meta.namaPpk, 34, sigY + ttdGap);
   doc.text(`NIP. ${meta.nipPpk}`, 34, sigY + ttdGap + 4.3);
 
@@ -5866,7 +5866,7 @@ async function generatePayrollExcel(meta, rows) {
   // BLOK TANDA TANGAN PPK & BENDAHARA: BOLD SEMUA
   const sig = totRow + 2;
   ws.getCell(`B${sig}`).value = 'Setuju Dibayar';
-  ws.getCell(`B${sig + 1}`).value = 'Pejabat Pembuat Komitmen';
+  ws.getCell(`B${sig + 1}`).value = 'Pejabat Pembuat Komitmen,';
   ws.getCell(`B${sig + 5}`).value = meta.namaPpk;
   ws.getCell(`B${sig + 6}`).value = `NIP. ${meta.nipPpk}`;
   ws.getCell(`G${sig}`).value = 'Lunas Dibayar';
