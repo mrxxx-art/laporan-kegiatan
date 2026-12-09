@@ -41,6 +41,8 @@ const STATE = {
   lampiranMedia: [],
   pendingExcelImport: [],
   lockModalReport: null,
+  shareModalIds: [],
+  shareTargetsData: null,
   idleInterval: null,
   isSyncingRoute: false,
   lastHandledHash: ''
@@ -669,6 +671,8 @@ STATE.selectedReportIds.clear();
   STATE.editGroupReturnTo = null;
   STATE.participantMatrix = null;
    STATE.lockModalReport = null;
+  STATE.shareModalIds = [];
+  STATE.shareTargetsData = null;
   STATE.reportsCache = [];
   STATE.groupsCache = [];
   STATE.logsCache = [];
@@ -3660,7 +3664,8 @@ function renderReportsTable(sourceList = null) {
   }
   tbody.innerHTML = '';
   filtered.forEach((r, idx) => {
-    const shareBadge = (STATE.user && STATE.user.role === 'admin' && ((r.sharedUnits || []).length || (r.sharedUsers || []).length))
+    const hasShare = ((r.sharedUnits || []).length > 0 || (r.sharedUsers || []).length > 0);
+    const shareBadge = (r.canManageLock && hasShare)
       ? `<span class="badge badge-green" style="font-size:10px;margin-left:4px;">Dibagikan</span>` : '';
     const tglLabel = r.tanggalMulai
       ? (r.tanggalSelesai && r.tanggalSelesai !== r.tanggalMulai
@@ -3686,6 +3691,15 @@ function renderReportsTable(sourceList = null) {
     const lockInfoHtml = r.editLocked
       ? `<div class="ket-item ket-lock">🔒 Edit dikunci${(r.editAllowedNames && r.editAllowedNames.length) ? `<span class="ket-who">Akses: ${escapeHtml(r.editAllowedNames.join(', '))}</span>` : ''}</div>`
       : '';
+     let shareInfoHtml = '';
+    if (canManageLock && hasShare) {
+      const unitLabels = (r.sharedUnitsDisplay || r.sharedUnits || []).map(u => normKey(u) === '__all__' ? 'Semua Unit Kerja' : u);
+      const userLabels = (r.sharedUserNames || r.sharedUsers || []);
+      const combinedAccess = [...unitLabels, ...userLabels].filter(Boolean);
+      if (combinedAccess.length) {
+        shareInfoHtml = `<div class="ket-item ket-share">👁️ Dapat diakses oleh:<span class="ket-who">${escapeHtml(combinedAccess.join(', '))}</span></div>`;
+      }
+    }
 
     let aksiHtml = '';
     if (canEdit) {
@@ -3722,6 +3736,7 @@ function renderReportsTable(sourceList = null) {
           ${hadirHtml}
           ${bayarHtml}
           ${lockInfoHtml}
+          ${shareInfoHtml}
         </div>
       </td>
       <td>
@@ -3766,19 +3781,19 @@ function updateBulkActionBar() {
   const countEl = document.getElementById('bulk-selected-count');
   const checkAll = document.getElementById('check-all-reports');
   const lockBtn = document.getElementById('btn-bulk-lock');
+  const shareBtn = document.getElementById('btn-bulk-share');
   const count = STATE.selectedReportIds.size;
 
   if (bar && countEl) {
     bar.classList.toggle('hidden', count === 0);
     countEl.textContent = `${count} kegiatan dipilih`;
   }
-  if (lockBtn) {
-    const lockableCount = Array.from(STATE.selectedReportIds).filter(id => {
-      const rep = (STATE.reportsCache || []).find(r => r.id === id);
-      return rep && rep.canManageLock;
-    }).length;
-    lockBtn.classList.toggle('hidden', lockableCount === 0);
-  }
+  const manageableCount = Array.from(STATE.selectedReportIds).filter(id => {
+    const rep = (STATE.reportsCache || []).find(r => r.id === id);
+    return rep && rep.canManageLock;
+  }).length;
+  if (lockBtn) lockBtn.classList.toggle('hidden', manageableCount === 0);
+  if (shareBtn) shareBtn.classList.toggle('hidden', manageableCount === 0);
   if (checkAll) {
     const visibleChecks = Array.from(document.querySelectorAll('#reports-tbody .report-check:not(:disabled)'));
     const checkedVisible = visibleChecks.filter(c => c.checked).length;
@@ -4427,6 +4442,153 @@ async function saveReportLockSettings() {
     setLoading(false);
   }
 }
+
+// ==================== MODAL ATUR AKSES LIHAT (DAPAT DIAKSES / DILIHAT OLEH) ====================
+async function openBulkShareModal() {
+  const selectedIds = Array.from(STATE.selectedReportIds);
+  if (!selectedIds.length) return showToast('Pilih minimal 1 kegiatan terlebih dahulu.', 'warn');
+
+  const manageableReports = selectedIds
+    .map(id => (STATE.reportsCache || []).find(r => r.id === id))
+    .filter(r => r && r.canManageLock);
+
+  if (!manageableReports.length) {
+    return showToast('Hanya pembuat kegiatan yang dapat mengatur akses lihat.', 'warn');
+  }
+
+  const skippedCount = selectedIds.length - manageableReports.length;
+  STATE.shareModalIds = manageableReports.map(r => r.id);
+
+  document.getElementById('share-modal-subtitle').textContent =
+    `${manageableReports.length} kegiatan terpilih` +
+    (skippedCount > 0 ? ` (${skippedCount} kegiatan lain dilewati)` : '');
+
+  const searchInp = document.getElementById('search-share-targets');
+  if (searchInp) searchInp.value = '';
+
+  const uBox = document.getElementById('bulk-share-units-list');
+  const usrBox = document.getElementById('bulk-share-users-list');
+  uBox.innerHTML = '<small class="muted">Memuat daftar unit kerja...</small>';
+  usrBox.innerHTML = '<small class="muted">Memuat daftar user...</small>';
+  document.getElementById('modal-report-share').classList.remove('hidden');
+
+  // Hitung unit & user yang sudah tercentang pada semua kegiatan terpilih
+  const commonUnits = manageableReports.reduce((acc, r, idx) => {
+    const s = new Set((r.sharedUnits || []).map(normKey));
+    if (idx === 0) return s;
+    return new Set(Array.from(acc).filter(x => s.has(x)));
+  }, new Set());
+
+  const commonUsers = manageableReports.reduce((acc, r, idx) => {
+    const s = new Set((r.sharedUsers || []).map(normKey));
+    if (idx === 0) return s;
+    return new Set(Array.from(acc).filter(x => s.has(x)));
+  }, new Set());
+
+  try {
+    const res = await apiCall('getShareTargets', {}, true);
+    STATE.shareTargetsData = {
+      units: res.units || [],
+      users: res.users || [],
+      selectedUnits: commonUnits,
+      selectedUsers: commonUsers
+    };
+    renderBulkShareTargetPills();
+  } catch (err) {
+    uBox.innerHTML = '<small class="muted">Gagal memuat daftar unit kerja.</small>';
+    usrBox.innerHTML = '<small class="muted">Gagal memuat daftar user.</small>';
+  }
+}
+
+function renderBulkShareTargetPills() {
+  const data = STATE.shareTargetsData;
+  if (!data) return;
+  const q = (document.getElementById('search-share-targets')?.value || '').toLowerCase();
+
+  const uBox = document.getElementById('bulk-share-units-list');
+  const unitItems = [{ key: '__ALL__', label: '🌐 Semua Unit Kerja' }]
+    .concat((data.units || []).map(u => ({ key: u.namaUnit, label: u.namaUnit })))
+    .filter(it => !q || it.label.toLowerCase().includes(q));
+
+  if (!unitItems.length) {
+    uBox.innerHTML = '<small class="muted">Unit kerja tidak ditemukan.</small>';
+  } else {
+    uBox.innerHTML = unitItems.map(it => {
+      const checked = data.selectedUnits.has(normKey(it.key));
+      return `
+        <label class="check-pill">
+          <input type="checkbox" class="share-unit-cb" value="${escapeHtml(it.key)}" ${checked ? 'checked' : ''}>
+          <span>${escapeHtml(it.label)}</span>
+        </label>
+      `;
+    }).join('');
+    uBox.querySelectorAll('.share-unit-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const k = normKey(cb.value);
+        if (cb.checked) data.selectedUnits.add(k);
+        else data.selectedUnits.delete(k);
+      });
+    });
+  }
+
+  const usrBox = document.getElementById('bulk-share-users-list');
+  const userItems = (data.users || []).filter(u =>
+    !q || (`${u.namaLengkap} ${u.username} ${u.unitKerja}`).toLowerCase().includes(q)
+  );
+
+  if (!userItems.length) {
+    usrBox.innerHTML = '<small class="muted">User tidak ditemukan.</small>';
+  } else {
+    usrBox.innerHTML = userItems.map(u => {
+      const checked = data.selectedUsers.has(normKey(u.username));
+      const label = u.unitKerja ? `${u.namaLengkap} (${u.unitKerja})` : u.namaLengkap;
+      return `
+        <label class="check-pill">
+          <input type="checkbox" class="share-user-cb" value="${escapeHtml(u.username)}" ${checked ? 'checked' : ''}>
+          <span>${escapeHtml(label)}</span>
+        </label>
+      `;
+    }).join('');
+    usrBox.querySelectorAll('.share-user-cb').forEach(cb => {
+      cb.addEventListener('change', () => {
+        const k = normKey(cb.value);
+        if (cb.checked) data.selectedUsers.add(k);
+        else data.selectedUsers.delete(k);
+      });
+    });
+  }
+}
+
+function closeBulkShareModal() {
+  document.getElementById('modal-report-share').classList.add('hidden');
+  STATE.shareModalIds = [];
+  STATE.shareTargetsData = null;
+}
+
+async function saveBulkShareSettings() {
+  const ids = STATE.shareModalIds || [];
+  const data = STATE.shareTargetsData;
+  if (!ids.length || !data) return;
+
+  // Petakan kembali nilai asli Unit Kerja agar kapitalisasi rapi
+  const unitNameByNorm = new Map([['__all__', '__ALL__']]);
+  (data.units || []).forEach(u => unitNameByNorm.set(normKey(u.namaUnit), u.namaUnit));
+
+  const sharedUnits = Array.from(data.selectedUnits).map(k => unitNameByNorm.get(k) || k).filter(Boolean);
+  const sharedUsers = Array.from(data.selectedUsers).filter(Boolean);
+
+  setLoading(true, `Menyimpan pengaturan akses lihat untuk ${ids.length} kegiatan...`);
+  try {
+    const res = await apiCall('updateReportShareBatch', { ids, sharedUnits, sharedUsers });
+    closeBulkShareModal();
+    STATE.selectedReportIds.clear();
+    showToast(res.message || 'Pengaturan akses lihat berhasil disimpan.', 'success');
+    await loadReportsList(true);
+  } catch (err) {} finally {
+    setLoading(false);
+  }
+}
+
 window.editReportById = async function (id, replaceRoute = false) {
   setLoading(true, 'Membuka data laporan...');
   try {
@@ -5730,6 +5892,7 @@ const LOG_ACTION_META = {
   BUKA_KUNCI_EDIT: { label: 'Buka Kunci Edit', badge: 'badge-blue', cat: 'LAPORAN' },
   KUNCI_EDIT_MASSAL: { label: 'Kunci Edit Massal', badge: 'badge-warn', cat: 'LAPORAN' },
   BUKA_KUNCI_EDIT_MASSAL: { label: 'Buka Kunci Massal', badge: 'badge-blue', cat: 'LAPORAN' },
+   ATUR_AKSES_LIHAT: { label: 'Atur Akses Lihat', badge: 'badge-blue', cat: 'LAPORAN' },
   HAPUS_LAPORAN: { label: 'Hapus Laporan', badge: 'badge-red', cat: 'LAPORAN' },
   HAPUS_LAPORAN_MASSAL: { label: 'Hapus Massal', badge: 'badge-red', cat: 'LAPORAN' },
   PINDAH_KELOMPOK: { label: 'Pindah Kelompok', badge: 'badge-warn', cat: 'LAPORAN' },
@@ -6397,6 +6560,17 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
     renderReportsTable();
   });
   document.getElementById('btn-bulk-lock').addEventListener('click', openBulkLockModal);
+   document.getElementById('btn-bulk-share').addEventListener('click', openBulkShareModal);
+  document.getElementById('btn-close-share-modal').addEventListener('click', closeBulkShareModal);
+  document.getElementById('btn-cancel-share-modal').addEventListener('click', closeBulkShareModal);
+  document.getElementById('search-share-targets').addEventListener('input', renderBulkShareTargetPills);
+  document.getElementById('btn-clear-share-picks').addEventListener('click', () => {
+    if (!STATE.shareTargetsData) return;
+    STATE.shareTargetsData.selectedUnits.clear();
+    STATE.shareTargetsData.selectedUsers.clear();
+    renderBulkShareTargetPills();
+  });
+  document.getElementById('btn-save-share-settings').addEventListener('click', saveBulkShareSettings);
   document.getElementById('btn-bulk-delete').addEventListener('click', handleBulkDeleteReports);
   document.getElementById('btn-bulk-move').addEventListener('click', openMoveGroupModal);
   document.getElementById('btn-close-move-modal').addEventListener('click', closeMoveGroupModal);
