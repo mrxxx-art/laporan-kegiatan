@@ -815,8 +815,8 @@ function switchView(viewName, opts = {}) {
     'daftar-laporan': 'Daftar Kelompok & Laporan Kegiatan',
     'admin-users': 'Kelola Akun & Unit Kerja (Admin)',
     'admin-logs': 'Log Aktivitas Sistem (Admin)',
-    'ganti-password': 'Ganti Password Akun'
-     'backup-data': 'Backup Data Kegiatan (Excel)'
+    'ganti-password': 'Ganti Password Akun',
+    'backup-data': 'Backup Data Kegiatan (Excel)'
   };
   document.getElementById('page-title').textContent = titles[viewName] || 'Laporan Kegiatan';
   document.getElementById('sidebar').classList.remove('open');
@@ -1072,7 +1072,7 @@ function renderGroupCards() {
   const sortedGroups = sortGroupsOldestFirst(STATE.groupsCache)
   .filter(g => getGroupYear(g) === STATE.selectedYear);
   if (!sortedGroups.length) {
-    grid.innerHTML = '<div class="muted center" style="grid-column:1/-1;padding:18px;">Belum ada kelompok laporan untuk tahun ${STATE.selectedYear}. Buat kelompok baru pada formulir di bawah ini atau pilih tahun lain.</div>';
+    grid.innerHTML = `<div class="muted center" style="grid-column:1/-1;padding:18px;">Belum ada kelompok laporan untuk tahun ${escapeHtml(STATE.selectedYear)}. Buat kelompok baru pada formulir di bawah ini atau pilih tahun lain.</div>`;
     return;
   }
   grid.innerHTML = '';
@@ -3199,6 +3199,7 @@ function renderReportsTable(sourceList = null) {
       <td>
         <div class="ket-stack">
           ${lampHtml}
+          ${lapPrintHtml}
           ${hadirHtml}
           ${bayarHtml}
           ${lockInfoHtml}
@@ -4024,8 +4025,9 @@ window.exportReportById = async function (id, format) {
     if (format === 'pdf') await generateReportPDF(report, skList, lampList, diagPng);
     else if (format === 'word') await generateReportDOCX(report, skList, lampList, diagPng);
     else if (format === 'excel') await generateReportExcel(report);
-    logClientActivity('CETAK_LAPORAN', 'LAPORAN', id, report.judulLaporan || id, `Ekspor laporan ke ${format.toUpperCase()}`);
-showToast(`Laporan berhasil diekspor ke ${format.toUpperCase()}.`, 'success');
+    await logClientActivity('CETAK_LAPORAN', 'LAPORAN', id, report.judulLaporan || id, `Ekspor laporan ke ${format.toUpperCase()}`, { printFormat: format });
+    loadReportsList(true);
+    showToast(`Laporan berhasil diekspor ke ${format.toUpperCase()}.`, 'success');
   } catch (err) {
     showToast('Gagal mengekspor laporan: ' + err.message, 'error');
   } finally {
@@ -4813,33 +4815,6 @@ async function printAllDaftarBayarEntries() {
     setLoading(false);
   }
 }
-  setLoading(true, 'Menyiapkan Daftar Bayar Per Kegiatan...');
-  try {
-    const report = await fetchFullReport(id);
-    const rows = computePayrollRows([report], false);
-    if (!rows.length) return showToast('Daftar peserta masih kosong.', 'warn');
-    const meta = {
-      judulTim: report.judulSk || report.judulLaporan || '',
-      nomorSk: report.nomorSk || '-',
-      tanggalSk: formatTanggalIndo(report.tanggalSk, false) || '-',
-      namaPpk: report.namaPpk || '(Nama PPK)',
-      nipPpk: report.nipPpk || '-',
-      namaBendahara: report.namaBendahara || '(Nama Bendahara)',
-      nipBendahara: report.nipBendahara || '-',
-      filePrefix: 'Daftar_Bayar_' + (report.judulLaporan || 'Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 45)
-    };
-    if (format === 'pdf') generatePayrollPDF(meta, rows);
-    else await generatePayrollExcel(meta, rows);
-await logClientActivity('CETAK_DAFTAR_BAYAR', 'LAPORAN', id, report.judulLaporan || id, `Cetak Daftar Bayar Per Kegiatan format ${format.toUpperCase()}`, { printFormat: format });
-loadReportsList(true);
-showToast(`Daftar Bayar Per Kegiatan berhasil dicetak (${format.toUpperCase()}).`, 'success');
-  } catch (e) {
-    showToast('Gagal mencetak Daftar Bayar: ' + e.message, 'error');
-  } finally {
-    setLoading(false);
-  }
-};
-
 window.exportPayrollGroupDirect = async function (groupId, nomorSk, judulSk, format) {
   setLoading(true, 'Mengakumulasi Daftar Bayar Per Kelompok...');
   try {
@@ -5747,13 +5722,18 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
     showStage(2);
     showToast('Form disiapkan untuk kegiatan baru dalam kelompok ini.');
   });
-  document.getElementById('btn-apply-nominal').addEventListener('click', () => {
-  const val = formatNumberInputVal(document.getElementById('rep-nominal-default').value);
-  document.getElementById('rep-nominal-default').value = val;
-  document.querySelectorAll('#daftar-bayar-container .p-satuan').forEach(inp => { inp.value = val; });
-  document.querySelectorAll('#daftar-bayar-container .db-card').forEach(updateDaftarBayarCardSubtotal);
-  showToast('Nominal satuan diterapkan ke semua daftar bayar & peserta.', 'success');
-});
+  document.getElementById('btn-reload-grp-peserta').addEventListener('click', () => {
+    if (!STATE.activeGroup) return;
+    const dbCont = document.getElementById('daftar-bayar-container');
+    dbCont.innerHTML = '';
+    addDaftarBayarCard({
+      id: 'DB-1',
+      nama: 'Daftar Bayar 1',
+      judulOverride: '',
+      peserta: (STATE.activeGroup.peserta || []).map(p => ({ ...p, jumlahKegiatan: 1 }))
+    });
+    showToast('Daftar peserta kelompok dimuat ulang.', 'success');
+  });
 
   const saveHandler = async () => {
     const report = collectReportFromForm();
@@ -5775,11 +5755,12 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
   document.getElementById('input-sk-files').addEventListener('change', e => handleSkFileUpload(e.target.files, 'sk'));
   document.getElementById('input-lampiran-files').addEventListener('change', e => handleLampiranFileUpload(e.target.files));
   document.getElementById('btn-apply-nominal').addEventListener('click', () => {
-  const val = formatNumberInputVal(document.getElementById('rep-nominal-default').value);
-  document.getElementById('rep-nominal-default').value = val;
-  document.querySelectorAll('#peserta-tbody .p-satuan').forEach(inp => { inp.value = val; });
-  showToast('Nominal satuan diterapkan ke semua peserta.', 'success');
-});
+    const val = formatNumberInputVal(document.getElementById('rep-nominal-default').value);
+    document.getElementById('rep-nominal-default').value = val;
+    document.querySelectorAll('#daftar-bayar-container .p-satuan').forEach(inp => { inp.value = val; });
+    document.querySelectorAll('#daftar-bayar-container .db-card').forEach(updateDaftarBayarCardSubtotal);
+    showToast('Nominal satuan diterapkan ke semua daftar bayar & peserta.', 'success');
+  });
 
   // View 2: Daftar Laporan (Kelompok -> Detail Kegiatan & Custom Wrap Dropdown)
   document.getElementById('search-groups-list').addEventListener('input', renderDaftarLaporanGroups);
