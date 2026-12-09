@@ -6183,6 +6183,7 @@ const LOG_ACTION_META = {
   KUNCI_EDIT_MASSAL: { label: 'Kunci Edit Massal', badge: 'badge-warn', cat: 'LAPORAN' },
   BUKA_KUNCI_EDIT_MASSAL: { label: 'Buka Kunci Massal', badge: 'badge-blue', cat: 'LAPORAN' },
    ATUR_AKSES_LIHAT: { label: 'Atur Akses Lihat', badge: 'badge-blue', cat: 'LAPORAN' },
+   HILANGKAN_SK_LAPORAN: { label: 'Hilangkan SK', badge: 'badge-warn', cat: 'LAPORAN' },
   HAPUS_LAPORAN: { label: 'Hapus Laporan', badge: 'badge-red', cat: 'LAPORAN' },
   HAPUS_LAPORAN_MASSAL: { label: 'Hapus Massal', badge: 'badge-red', cat: 'LAPORAN' },
   PINDAH_KELOMPOK: { label: 'Pindah Kelompok', badge: 'badge-warn', cat: 'LAPORAN' },
