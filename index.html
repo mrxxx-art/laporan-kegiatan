@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=4.3">
+  <link rel="stylesheet" href="styles.css?v=4.4">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -69,6 +69,9 @@
         <button class="nav-item" data-view="daftar-laporan">
           <span>📚</span> Daftar Laporan
         </button>
+        <button class="nav-item" data-view="backup-data">
+          <span>💾</span> Backup Data
+        </button>
         <button class="nav-item admin-only hidden" data-view="admin-users">
           <span>👥</span> Kelola Akun &amp; Unit
         </button>
@@ -125,6 +128,10 @@
             <div class="card-header">
               <h3>📁 Pilih Kelompok Laporan yang Sudah Ada</h3>
               <div class="inline-controls">
+                <div class="year-filter-pill">
+                  <span>📅 Tahun:</span>
+                  <select id="filter-year-buat" class="year-select"></select>
+                </div>
                 <button type="button" class="btn btn-sm btn-primary" id="btn-new-group-toggle">+ Buat Kelompok Baru</button>
                 <button type="button" class="btn btn-sm btn-outline" id="btn-refresh-groups">↻ Refresh</button>
               </div>
@@ -161,7 +168,7 @@
                   <input type="text" id="grp-nomor-sk" placeholder="Contoh: 1/UN41/../../2026">
                 </div>
                 <div class="form-group">
-                  <label>Tanggal SK</label>
+                  <label>Tanggal SK <small class="muted">(Menentukan Tahun Kelompok)</small></label>
                   <input type="date" id="grp-tanggal-sk">
                 </div>
                 <div class="form-group">
@@ -519,11 +526,11 @@
               <div id="lampiran-preview-list" class="media-grid"></div>
             </div>
 
-            <!-- 8. PESERTA & HONORARIUM PER KEGIATAN -->
+<!-- 8. PESERTA & MULTI DAFTAR BAYAR PER KEGIATAN -->
             <div class="card card-3d">
               <div class="card-header">
-                <h3>8. Peserta &amp; Honorarium Khusus Kegiatan Ini</h3>
-                <span class="chip">Default mengikuti Kelompok — hapus (✕) peserta yang tidak hadir pada kegiatan ini</span>
+                <h3>8. Peserta &amp; Daftar Bayar Khusus Kegiatan Ini</h3>
+                <span class="chip">Bisa buat lebih dari 1 Daftar Bayar dalam 1 laporan &amp; atur Jumlah Kegiatan sendiri</span>
               </div>
               <div class="grid-3">
                 <div class="form-group">
@@ -552,31 +559,16 @@
                   <input type="text" id="rep-nip-bendahara">
                 </div>
               </div>
+
               <div class="sub-block">
                 <div class="sub-header">
-                  <label>Daftar Peserta Kegiatan Ini</label>
+                  <label>Daftar Bayar &amp; Daftar Peserta Kegiatan Ini</label>
                   <div class="inline-controls">
+                    <button type="button" class="btn btn-sm btn-primary" id="btn-add-daftar-bayar">+ Tambah Daftar Bayar</button>
                     <button type="button" class="btn btn-sm btn-outline" id="btn-reload-grp-peserta">↻ Muat Ulang Peserta Kelompok</button>
-                    <button type="button" class="btn btn-sm btn-secondary" onclick="addPesertaRow()">+ Tambah Peserta</button>
                   </div>
                 </div>
-                <div class="table-responsive">
-                  <table class="data-table compact-table" id="peserta-table">
-                    <thead>
-                      <tr>
-                        <th style="width:40px">No</th>
-                        <th>Nama Peserta</th>
-                        <th>Jabatan</th>
-                        <th>Golongan</th>
-                        <th>Pangkat (Otomatis)</th>
-                        <th style="width:130px">Satuan (Rp)</th>
-                        <th style="width:70px">Pajak</th>
-                        <th style="width:44px"></th>
-                      </tr>
-                    </thead>
-                    <tbody id="peserta-tbody"></tbody>
-                  </table>
-                </div>
+                <div id="daftar-bayar-container" class="daftar-bayar-stack"></div>
               </div>
             </div>
 
@@ -612,12 +604,16 @@
         <!-- TAMPILAN 2A: DAFTAR KELOMPOK KEGIATAN + TOTAL KOTOR & BERSIH -->
         <div id="reports-groups-view" class="card card-3d">
           <div class="card-header">
-            <h3>📁 Daftar Kelompok Kegiatan</h3>
-            <div class="inline-controls">
-              <input type="text" id="search-groups-list" placeholder="Cari kelompok SK, nomor SK, atau unit..." style="min-width:220px;">
-              <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-reports">↻ Refresh</button>
+              <h3>📁 Daftar Kelompok Kegiatan</h3>
+              <div class="inline-controls">
+                <div class="year-filter-pill">
+                  <span>📅 Tahun:</span>
+                  <select id="filter-year-daftar" class="year-select"></select>
+                </div>
+                <input type="text" id="search-groups-list" placeholder="Cari kelompok SK, nomor SK, atau unit..." style="min-width:210px;">
+                <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-reports">↻ Refresh</button>
+              </div>
             </div>
-          </div>
           <div id="reports-groups-grid" class="report-groups-grid">
             <div class="center muted" style="grid-column:1/-1;padding:20px;">Memuat daftar kelompok kegiatan...</div>
           </div>
@@ -635,6 +631,7 @@
             <div class="gdb-actions">
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-edit-group">✏️ Edit Kelompok</button>
               <button type="button" class="btn btn-warn btn-sm hidden" id="btn-detail-edit-peserta">👥 Edit Peserta Kegiatan</button>
+              <button type="button" class="btn btn-outline btn-sm admin-only hidden" id="btn-detail-clear-history">🧹 Hapus Riwayat Cetak/Edit</button>
               <button type="button" class="btn btn-success btn-sm" id="btn-detail-pay-excel">📊 Bayar Kelompok (XLS)</button>
               <button type="button" class="btn btn-danger btn-sm" id="btn-detail-pay-pdf">📄 Bayar Kelompok (PDF)</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-back-report-groups">⬅ Kembali ke Kelompok</button>
@@ -656,6 +653,7 @@
               </div>
               <div class="inline-controls">
                 <button type="button" class="btn btn-sm btn-primary hidden" id="btn-bulk-lock">🔒 Kunci Terpilih</button>
+                <button type="button" class="btn btn-sm btn-success" id="btn-bulk-backup-excel">💾 Backup Excel Terpilih</button>
                 <button type="button" class="btn btn-sm btn-warn" id="btn-bulk-move">📦 Pindah Kelompok</button>
                 <button type="button" class="btn btn-sm btn-danger" id="btn-bulk-delete">🗑️ Hapus Terpilih</button>
                 <button type="button" class="btn btn-sm btn-outline" id="btn-bulk-clear">Batal Pilih</button>
@@ -774,7 +772,8 @@
             <div class="inline-controls">
               <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-logs">↻ Refresh</button>
               <button type="button" class="btn btn-success btn-sm" id="btn-export-logs">📊 Export Excel</button>
-              <button type="button" class="btn btn-danger btn-sm" id="btn-clear-logs">🗑️ Bersihkan Log</button>
+              <button type="button" class="btn btn-warn btn-sm" id="btn-open-clear-report-history">🧹 Hapus Riwayat Cetak/Edit</button>
+              <button type="button" class="btn btn-danger btn-sm" id="btn-clear-logs">🗑️ Hapus Log (User / Semua)</button>
             </div>
           </div>
 
@@ -816,6 +815,42 @@
           </div>
         </div>
       </section>
+
+      <!-- ================= VIEW 5: BACKUP DATA KEGIATAN (FORMAT TEMPLATE EXCEL) ================= -->
+      <section id="view-backup-data" class="view-section">
+        <div class="card card-3d">
+          <div class="card-header">
+            <div>
+              <h3>💾 Backup &amp; Download Data Kegiatan (Format Template Upload Excel)</h3>
+              <small class="muted">Centang kegiatan atau kelompok yang ingin dibackup menjadi 1 file Excel (.xlsx) agar dapat diupload kembali sewaktu-waktu.</small>
+            </div>
+            <div class="inline-controls">
+              <div class="year-filter-pill">
+                <span>📅 Tahun:</span>
+                <select id="filter-year-backup" class="year-select"></select>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-backup">↻ Refresh</button>
+            </div>
+          </div>
+
+          <div class="backup-toolbar">
+            <label class="backup-select-all">
+              <input type="checkbox" id="check-all-backup" class="bulk-checkbox">
+              <span><b>Pilih Semua Kegiatan</b></span>
+            </label>
+            <input type="text" id="search-backup" placeholder="Cari kelompok atau judul kegiatan..." style="max-width:260px;">
+            <div class="inline-controls">
+              <span class="badge badge-blue" id="backup-selected-count">0 kegiatan dipilih</span>
+              <button type="button" class="btn btn-success" id="btn-download-backup-excel">📥 Download Backup Excel (.xlsx)</button>
+            </div>
+          </div>
+
+          <div id="backup-groups-container" class="backup-groups-stack">
+            <div class="center muted" style="padding:24px;">Memuat daftar kegiatan...</div>
+          </div>
+        </div>
+      </section>
+      
       <!-- ================= VIEW 4: GANTI PASSWORD ================= -->
       <section id="view-ganti-password" class="view-section">
         <div class="card card-3d" style="max-width:480px;">
@@ -945,6 +980,60 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.13" defer></script>
+  <!-- MODAL PILIH DAFTAR BAYAR (JIKA 1 LAPORAN MEMILIKI >1 DAFTAR BAYAR) -->
+  <div id="modal-pick-daftar-bayar" class="overlay hidden">
+    <div class="modal-card card-3d">
+      <div class="card-header">
+        <div>
+          <h3>💰 Pilih Daftar Bayar untuk Dicetak</h3>
+          <small class="muted" id="pick-db-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-pick-db">✕</button>
+      </div>
+      <div id="pick-db-list" class="move-target-list" style="margin-bottom:12px;"></div>
+      <div class="form-footer-bar" style="justify-content:space-between;gap:8px;">
+        <button type="button" class="btn btn-primary" id="btn-pick-db-all">🖨️ Cetak Semua Daftar Bayar (1 File)</button>
+        <button type="button" class="btn btn-outline" id="btn-cancel-pick-db">Tutup</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL HAPUS RIWAYAT CETAK & EDIT LAPORAN (KHUSUS ADMIN) -->
+  <div id="modal-clear-report-history" class="overlay hidden admin-only">
+    <div class="modal-card card-3d">
+      <div class="card-header">
+        <h3>🧹 Hapus Riwayat Cetak &amp; Edit Kegiatan</h3>
+        <button type="button" class="btn-xs btn-del" id="btn-close-clear-hist">✕</button>
+      </div>
+      <div class="form-group">
+        <label>Pilih Pengguna yang Riwayatnya Akan Dihapus:</label>
+        <select id="clear-hist-user">
+          <option value="">🌐 Semua Pengguna (Hapus Seluruh Riwayat)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Cakupan Laporan:</label>
+        <select id="clear-hist-scope">
+          <option value="all">Semua Laporan</option>
+          <option value="group">Hanya Kelompok yang Sedang Dibuka</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Jenis Riwayat yang Dihapus:</label>
+        <div class="check-pills">
+          <label class="check-pill"><input type="checkbox" id="ch-edit" checked><span>Riwayat Edit (diedit oleh...)</span></label>
+          <label class="check-pill"><input type="checkbox" id="ch-laporan" checked><span>Riwayat Cetak Laporan</span></label>
+          <label class="check-pill"><input type="checkbox" id="ch-hadir" checked><span>Riwayat Cetak Daftar Hadir</span></label>
+          <label class="check-pill"><input type="checkbox" id="ch-bayar" checked><span>Riwayat Cetak Daftar Bayar</span></label>
+        </div>
+      </div>
+      <div class="form-footer-bar" style="gap:8px;margin-top:14px;">
+        <button type="button" class="btn btn-outline" id="btn-cancel-clear-hist">Batal</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-clear-hist">🗑️ Hapus Riwayat Sekarang</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=4.14" defer></script>
 </body>
 </html>
