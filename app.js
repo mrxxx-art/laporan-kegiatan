@@ -28,9 +28,13 @@ const STATE = {
   reportsCache: [],
   activeGroup: null,
   selectedReportGroupKey: null,
+  selectedYear: String(new Date().getFullYear()),
   selectedReportIds: new Set(),
- moveTargetGroupId: '',
+  backupSelectedIds: new Set(),
+  moveTargetGroupId: '',
   editGroupReturnTo: null,
+  pickDbContext: null,
+  clearHistGroupId: '',
   participantMatrix: null,
   grpSkMedia: [],
   skMedia: [],
@@ -311,6 +315,61 @@ function sortReportsByActivityDate(arr) {
   });
 }
 
+// ==================== ISOLASI PER TAHUN ====================
+function getGroupYear(g) {
+  if (!g) return String(new Date().getFullYear());
+  if (g.tahun && /^\d{4}$/.test(String(g.tahun))) return String(g.tahun);
+  const tSk = normalizeIsoDate(g.tanggalSk);
+  if (tSk) return tSk.slice(0, 4);
+  const tCr = normalizeIsoDate(g.createdAt);
+  if (tCr) return tCr.slice(0, 4);
+  return String(new Date().getFullYear());
+}
+
+function getReportYear(r) {
+  if (!r) return String(new Date().getFullYear());
+  if (r.tahun && /^\d{4}$/.test(String(r.tahun))) return String(r.tahun);
+  const tMulai = normalizeIsoDate(r.tanggalMulai);
+  if (tMulai) return tMulai.slice(0, 4);
+  const tSk = normalizeIsoDate(r.tanggalSk);
+  if (tSk) return tSk.slice(0, 4);
+  const tCr = normalizeIsoDate(r.createdAt);
+  if (tCr) return tCr.slice(0, 4);
+  return String(new Date().getFullYear());
+}
+
+function getAvailableYears() {
+  const curY = String(new Date().getFullYear());
+  const set = new Set([curY, STATE.selectedYear]);
+  (STATE.groupsCache || []).forEach(g => set.add(getGroupYear(g)));
+  (STATE.reportsCache || []).forEach(r => set.add(getReportYear(r)));
+  return Array.from(set).filter(y => /^\d{4}$/.test(y)).sort((a, b) => b.localeCompare(a));
+}
+
+function populateYearSelectors() {
+  const years = getAvailableYears();
+  ['filter-year-buat', 'filter-year-daftar', 'filter-year-backup'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (!sel) return;
+    sel.innerHTML = years.map(y => `<option value="${y}">${y}</option>`).join('');
+    if (years.includes(STATE.selectedYear)) sel.value = STATE.selectedYear;
+    else if (years.length) { STATE.selectedYear = years[0]; sel.value = years[0]; }
+  });
+}
+
+function setSelectedYear(newYear) {
+  if (!newYear || newYear === STATE.selectedYear) return;
+  STATE.selectedYear = String(newYear);
+  STATE.selectedReportGroupKey = null;
+  STATE.selectedReportIds.clear();
+  STATE.backupSelectedIds.clear();
+  populateYearSelectors();
+  renderGroupCards();
+  populateGroupBayarDropdown();
+  renderDaftarLaporanView();
+  renderBackupDataView();
+}
+
 // ==================== PDF TRUE-JUSTIFY (SPASI AMAN, ANTI-DEMPET) ====================
 function wrapParagraphLines(doc, text, firstLineW, otherLineW) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean);
@@ -446,6 +505,10 @@ function preActivateViewFromHash() {
     targetView = 'admin-logs';
     pageHeading = 'Log Aktivitas Sistem (Admin)';
     tabTitle = 'Log Aktivitas';
+     } else if (root === 'backup-data') {
+    targetView = 'backup-data';
+    pageHeading = 'Backup Data Kegiatan (Excel)';
+    tabTitle = 'Backup Data';
   } else if (root === 'ganti-password') {
     targetView = 'ganti-password';
     pageHeading = 'Ganti Password Akun';
@@ -518,6 +581,10 @@ async function applyRouteFromHash() {
     return;
   }
 
+   if (root === 'backup-data') {
+    switchView('backup-data', { replaceRoute: true });
+    return;
+  }
   if (root === 'ganti-password') {
     switchView('ganti-password', { replaceRoute: true });
     return;
@@ -597,6 +664,7 @@ function forceLogout(reasonMsg) {
   STATE.activeGroup = null;
 STATE.selectedReportGroupKey = null;
 STATE.selectedReportIds.clear();
+   STATE.backupSelectedIds.clear();
   STATE.editGroupReturnTo = null;
   STATE.participantMatrix = null;
    STATE.lockModalReport = null;
@@ -748,6 +816,7 @@ function switchView(viewName, opts = {}) {
     'admin-users': 'Kelola Akun & Unit Kerja (Admin)',
     'admin-logs': 'Log Aktivitas Sistem (Admin)',
     'ganti-password': 'Ganti Password Akun'
+     'backup-data': 'Backup Data Kegiatan (Excel)'
   };
   document.getElementById('page-title').textContent = titles[viewName] || 'Laporan Kegiatan';
   document.getElementById('sidebar').classList.remove('open');
@@ -768,6 +837,9 @@ function switchView(viewName, opts = {}) {
   } else if (viewName === 'admin-logs' && STATE.user && STATE.user.role === 'admin') {
     if (!skipRoute) setPageMeta('Log Aktivitas', '#/log-aktivitas', replaceRoute);
     loadActivityLogs(false);
+     } else if (viewName === 'backup-data') {
+  if (!skipRoute) setPageMeta('Backup Data', '#/backup-data', replaceRoute);
+  renderBackupDataView();
   } else if (viewName === 'ganti-password') {
     if (!skipRoute) setPageMeta('Ganti Password', '#/ganti-password', replaceRoute);
   } else if (viewName === 'buat-laporan' && !skipRoute) {
@@ -987,6 +1059,7 @@ async function loadGroupsList(silent = false) {
   try {
     const res = await apiCall('listGroups', {}, silent);
     STATE.groupsCache = sortGroupsOldestFirst(res.groups || []);
+     populateYearSelectors();
     renderGroupCards();
     populateGroupBayarDropdown();
     renderDaftarLaporanView();
@@ -996,9 +1069,10 @@ async function loadGroupsList(silent = false) {
 function renderGroupCards() {
   const grid = document.getElementById('group-cards-grid');
   if (!grid) return;
-  const sortedGroups = sortGroupsOldestFirst(STATE.groupsCache);
+  const sortedGroups = sortGroupsOldestFirst(STATE.groupsCache)
+  .filter(g => getGroupYear(g) === STATE.selectedYear);
   if (!sortedGroups.length) {
-    grid.innerHTML = '<div class="muted center" style="grid-column:1/-1;padding:18px;">Belum ada kelompok laporan. Buat kelompok baru pada formulir di bawah ini.</div>';
+    grid.innerHTML = '<div class="muted center" style="grid-column:1/-1;padding:18px;">Belum ada kelompok laporan untuk tahun ${STATE.selectedYear}. Buat kelompok baru pada formulir di bawah ini atau pilih tahun lain.</div>';
     return;
   }
   grid.innerHTML = '';
@@ -1541,6 +1615,223 @@ window.addPesertaRow = function (p = {}) {
   const defaultNominal = parseNumberFormatted(document.getElementById('rep-nominal-default').value) || '';
   appendPesertaRowToTbody(tbody, p, defaultNominal);
 };
+// ==================== MULTI DAFTAR BAYAR PER 1 LAPORAN ====================
+function appendReportPesertaRow(tbody, p = {}, defaultNominal = '', onUpdateCallback = null) {
+  const tr = document.createElement('tr');
+  const dlId = 'gol-dl-' + Math.random().toString(36).slice(2, 8);
+  const opts = GOLONGAN_OPTIONS.map(g => `<option value="${g}">`).join('');
+  const initGol = String(p.golongan || '').trim();
+  const initPangkat = initGol ? getPangkatByGolongan(initGol) : '';
+  const hasSatuan = p.satuan !== undefined && p.satuan !== '' && parseNumberFormatted(p.satuan) > 0;
+  const initSatuan = hasSatuan
+    ? formatNumberInputVal(p.satuan)
+    : (parseNumberFormatted(defaultNominal) > 0 ? formatNumberInputVal(defaultNominal) : '');
+  const initJml = Math.max(1, Number(p.jumlahKegiatan || 1));
+
+  tr.innerHTML = `
+    <td class="p-no center"></td>
+    <td><input type="text" class="p-nama" placeholder="Nama lengkap & gelar" value="${escapeHtml(p.nama || '')}"></td>
+    <td><input type="text" class="p-jabatan" placeholder="Mis: Ketua / Anggota" value="${escapeHtml(p.jabatan || '')}"></td>
+    <td>
+      <input type="text" class="p-golongan" list="${dlId}" placeholder="Mis: IV/a" value="${escapeHtml(initGol)}">
+      <datalist id="${dlId}">${opts}</datalist>
+    </td>
+    <td><input type="text" class="p-pangkat" placeholder="Otomatis" value="${escapeHtml(initPangkat)}" readonly tabindex="-1" style="background:#f1f5f9;color:#334155;"></td>
+    <td><input type="text" inputmode="numeric" class="p-satuan" placeholder="Rp" value="${escapeHtml(initSatuan)}"></td>
+    <td><input type="number" class="p-jml-keg" min="1" step="1" value="${initJml}" style="width:68px;text-align:center;"></td>
+    <td class="p-tax center"><span class="badge badge-blue">0%</span></td>
+    <td class="center"><button type="button" class="btn-del" style="padding:4px 7px;">✕</button></td>
+  `;
+
+  const golInp = tr.querySelector('.p-golongan');
+  const pangkatInp = tr.querySelector('.p-pangkat');
+  const satuanInp = tr.querySelector('.p-satuan');
+  const jmlInp = tr.querySelector('.p-jml-keg');
+  bindRupiahInput(satuanInp);
+
+  const syncRow = () => {
+    const golVal = golInp.value.trim();
+    pangkatInp.value = getPangkatByGolongan(golVal);
+    const rate = getTaxRate(pangkatInp.value, golVal);
+    const pct = Math.round(rate * 100);
+    const b = tr.querySelector('.p-tax span');
+    b.textContent = pct + '%';
+    b.className = 'badge ' + (pct === 15 ? 'badge-red' : pct === 5 ? 'badge-blue' : 'badge-green');
+    if (onUpdateCallback) onUpdateCallback();
+  };
+
+  golInp.addEventListener('input', syncRow);
+  golInp.addEventListener('change', syncRow);
+  satuanInp.addEventListener('input', () => { if (onUpdateCallback) onUpdateCallback(); });
+  jmlInp.addEventListener('input', () => { if (onUpdateCallback) onUpdateCallback(); });
+  tr.querySelector('.btn-del').onclick = () => {
+    tr.remove();
+    renumberTbody(tbody);
+    if (onUpdateCallback) onUpdateCallback();
+  };
+  tbody.appendChild(tr);
+  syncRow();
+  renumberTbody(tbody);
+}
+
+function updateDaftarBayarCardSubtotal(card) {
+  const bar = card.querySelector('.db-subtotal-bar');
+  if (!bar) return;
+  let kotor = 0, pajak = 0, bersih = 0, count = 0;
+  card.querySelectorAll('.db-peserta-tbody tr').forEach(tr => {
+    const nama = tr.querySelector('.p-nama')?.value.trim();
+    if (!nama) return;
+    count++;
+    const sat = parseNumberFormatted(tr.querySelector('.p-satuan')?.value);
+    const jml = Math.max(1, Number(tr.querySelector('.p-jml-keg')?.value || 1));
+    const k = sat * jml;
+    const rate = getTaxRate(tr.querySelector('.p-pangkat')?.value, tr.querySelector('.p-golongan')?.value);
+    const pj = Math.round(k * rate);
+    kotor += k; pajak += pj; bersih += (k - pj);
+  });
+  bar.innerHTML = `
+    <span>👥 <b>${count}</b> Peserta</span>
+    <span>💵 Kotor: <b>Rp ${formatRupiah(kotor)}</b></span>
+    <span>🧾 Pajak: <b>Rp ${formatRupiah(pajak)}</b></span>
+    <span>✅ Bersih: <b>Rp ${formatRupiah(bersih)}</b></span>
+  `;
+}
+
+function renumberDaftarBayarCards() {
+  const cards = document.querySelectorAll('#daftar-bayar-container .db-card');
+  cards.forEach((c, idx) => {
+    const title = c.querySelector('.db-card-badge');
+    if (title) title.textContent = `Daftar Bayar #${idx + 1}`;
+    const delBtn = c.querySelector('.btn-del-db');
+    if (delBtn) delBtn.classList.toggle('hidden', cards.length <= 1);
+  });
+}
+
+function addDaftarBayarCard(db = {}) {
+  const container = document.getElementById('daftar-bayar-container');
+  if (!container) return;
+  const idx = container.querySelectorAll('.db-card').length + 1;
+  const dbId = db.id || ('DB-' + Date.now() + '-' + idx);
+  const defaultNominal = parseNumberFormatted(document.getElementById('rep-nominal-default')?.value) || '';
+
+  const card = document.createElement('div');
+  card.className = 'db-card';
+  card.dataset.dbId = dbId;
+  card.innerHTML = `
+    <div class="db-card-head">
+      <div class="inline-controls">
+        <span class="badge badge-blue db-card-badge">Daftar Bayar #${idx}</span>
+      </div>
+      <div class="inline-controls">
+        <button type="button" class="btn btn-xs btn-secondary btn-add-db-peserta">+ Tambah Peserta</button>
+        <button type="button" class="btn btn-xs btn-del btn-del-db">Hapus Daftar Bayar</button>
+      </div>
+    </div>
+    <div class="db-card-meta">
+      <div>
+        <small class="muted"><b>Nama / Label Daftar Bayar</b></small>
+        <input type="text" class="db-nama" placeholder="Contoh: Daftar Bayar 1 / Panitia / Narasumber" value="${escapeHtml(db.nama || ('Daftar Bayar ' + idx))}">
+      </div>
+      <div>
+        <small class="muted"><b>Judul Kop Khusus (Opsional — kosongkan = ikuti SK)</b></small>
+        <input type="text" class="db-judul-override" placeholder="Opsional: nama tim khusus daftar bayar ini" value="${escapeHtml(db.judulOverride || '')}">
+      </div>
+      <div>
+        <small class="muted"><b>Set Jml Keg. Semua</b></small>
+        <div class="input-with-btn">
+          <input type="number" class="db-bulk-jml" min="1" value="1" style="width:68px;text-align:center;">
+          <button type="button" class="btn btn-xs btn-outline btn-apply-db-jml">Set</button>
+        </div>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="data-table compact-table">
+        <thead>
+          <tr>
+            <th style="width:36px">No</th>
+            <th>Nama Peserta</th>
+            <th>Jabatan</th>
+            <th>Golongan</th>
+            <th>Pangkat</th>
+            <th style="width:120px">Satuan (Rp)</th>
+            <th style="width:76px">Jml Keg</th>
+            <th style="width:60px">Pajak</th>
+            <th style="width:40px"></th>
+          </tr>
+        </thead>
+        <tbody class="db-peserta-tbody"></tbody>
+      </table>
+    </div>
+    <div class="db-subtotal-bar"></div>
+  `;
+
+  const tbody = card.querySelector('.db-peserta-tbody');
+  const onUpd = () => updateDaftarBayarCardSubtotal(card);
+
+  card.querySelector('.btn-add-db-peserta').onclick = () => {
+    const nom = parseNumberFormatted(document.getElementById('rep-nominal-default')?.value) || '';
+    appendReportPesertaRow(tbody, {}, nom, onUpd);
+  };
+  card.querySelector('.btn-apply-db-jml').onclick = () => {
+    const jmlVal = Math.max(1, Number(card.querySelector('.db-bulk-jml').value || 1));
+    tbody.querySelectorAll('.p-jml-keg').forEach(inp => { inp.value = jmlVal; });
+    onUpd();
+    showToast(`Jumlah kegiatan diset menjadi ${jmlVal} untuk seluruh peserta di daftar bayar ini.`, 'success');
+  };
+  card.querySelector('.btn-del-db').onclick = () => {
+    if (container.querySelectorAll('.db-card').length <= 1) return;
+    if (!confirm('Hapus Daftar Bayar ini?')) return;
+    card.remove();
+    renumberDaftarBayarCards();
+  };
+
+  container.appendChild(card);
+  const rows = Array.isArray(db.peserta) && db.peserta.length ? db.peserta : [{}];
+  rows.forEach(p => appendReportPesertaRow(tbody, p, defaultNominal, onUpd));
+  renumberDaftarBayarCards();
+  onUpd();
+}
+
+function collectDaftarBayarFromForm() {
+  const list = [];
+  document.querySelectorAll('#daftar-bayar-container .db-card').forEach((card, idx) => {
+    const peserta = [];
+    card.querySelectorAll('.db-peserta-tbody tr').forEach(tr => {
+      const nama = tr.querySelector('.p-nama').value.trim();
+      const jabatan = tr.querySelector('.p-jabatan').value.trim();
+      const pangkat = tr.querySelector('.p-pangkat').value.trim();
+      const golongan = tr.querySelector('.p-golongan').value.trim();
+      const satuan = parseNumberFormatted(tr.querySelector('.p-satuan').value);
+      const jumlahKegiatan = Math.max(1, Number(tr.querySelector('.p-jml-keg').value || 1));
+      if (nama) peserta.push({ nama, jabatan, pangkat, golongan, satuan, jumlahKegiatan });
+    });
+    list.push({
+      id: card.dataset.dbId || ('DB-' + (idx + 1)),
+      nama: card.querySelector('.db-nama').value.trim() || ('Daftar Bayar ' + (idx + 1)),
+      judulOverride: card.querySelector('.db-judul-override').value.trim(),
+      peserta
+    });
+  });
+  return list;
+}
+
+function mergeUniquePesertaFromDaftarBayar(dbList) {
+  const out = [];
+  const seen = new Set();
+  (dbList || []).forEach(db => {
+    (db.peserta || []).forEach(p => {
+      const k = normKey(p.nama);
+      if (!k || seen.has(k)) return;
+      seen.add(k);
+      out.push({
+        nama: p.nama, jabatan: p.jabatan || '', pangkat: p.pangkat || '',
+        golongan: p.golongan || '', satuan: Number(p.satuan || 0),
+        jumlahKegiatan: Math.max(1, Number(p.jumlahKegiatan || 1))
+      });
+    });
+  });
+  return out;
+}
 
 // ==================== UPLOAD MEDIA HINGGA 100MB + PDF SPLITTER ====================
 function blobToDataUrl(blob) {
@@ -2382,7 +2673,8 @@ function collectReportFromForm() {
     nipPpk: document.getElementById('rep-nip-ppk').value.trim(),
     namaBendahara: document.getElementById('rep-nama-bendahara').value.trim(),
     nipBendahara: document.getElementById('rep-nip-bendahara').value.trim(),
-    peserta: collectPesertaFromTbody('peserta-tbody'),
+    daftarBayarList: collectDaftarBayarFromForm(),
+    peserta: mergeUniquePesertaFromDaftarBayar(collectDaftarBayarFromForm()),
     sharedUnits: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('rep-share-units') : [],
     sharedUsers: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('rep-share-users') : []
   };
@@ -2395,7 +2687,8 @@ function resetReportFormForActiveGroup() {
   ['list-dasar', 'list-tujuan', 'list-manfaat', 'list-sasaran', 'list-waktu', 'list-diagram', 'list-kegiatan', 'list-konseptual', 'list-hasil', 'list-rekomendasi'].forEach(id => {
     document.getElementById(id).innerHTML = '';
   });
-  document.getElementById('peserta-tbody').innerHTML = '';
+  const dbCont = document.getElementById('daftar-bayar-container');
+  if (dbCont) dbCont.innerHTML = '';
   STATE.lampiranMedia = [];
 
   const g = STATE.activeGroup || {};
@@ -2417,8 +2710,12 @@ function resetReportFormForActiveGroup() {
   window.renderFlowchartPreview();
   window.addWaktuItem();
 
-  if ((g.peserta || []).length) g.peserta.forEach(p => window.addPesertaRow(p));
-  else window.addPesertaRow();
+  addDaftarBayarCard({
+    id: 'DB-1',
+    nama: 'Daftar Bayar 1',
+    judulOverride: '',
+    peserta: (g.peserta || []).map(p => ({ ...p, jumlahKegiatan: 1 }))
+  });
 
   renderSharePanels(null, null, g.sharedUnits || [], g.sharedUsers || []);
 }
@@ -2486,9 +2783,18 @@ async function populateFormForEdit(report, replaceRoute = false) {
   (report.hasilKegiatan || []).forEach(s => window.addSectionBlock('list-hasil', s));
   (report.rekomendasiKebijakan || []).forEach(v => window.addSimpleItem('list-rekomendasi', '', v));
 
-  document.getElementById('peserta-tbody').innerHTML = '';
-  if ((report.peserta || []).length) report.peserta.forEach(p => window.addPesertaRow(p));
-  else window.addPesertaRow();
+  const dbContEdit = document.getElementById('daftar-bayar-container');
+  if (dbContEdit) dbContEdit.innerHTML = '';
+  if (Array.isArray(report.daftarBayarList) && report.daftarBayarList.length) {
+    report.daftarBayarList.forEach(db => addDaftarBayarCard(db));
+  } else {
+    addDaftarBayarCard({
+      id: 'DB-1',
+      nama: 'Daftar Bayar 1',
+      judulOverride: '',
+      peserta: (report.peserta || []).map(p => ({ ...p, jumlahKegiatan: Math.max(1, Number(p.jumlahKegiatan || 1)) }))
+    });
+  }
 
   STATE.skMedia = (report.skFiles || []).map(f => ({ fileId: f.fileId, name: f.name, dataUrl: '' }));
   STATE.lampiranMedia = (report.lampiranFiles || []).map(f => ({ fileId: f.fileId, name: f.name, caption: f.caption || '', dataUrl: '' }));
@@ -2508,6 +2814,8 @@ async function loadReportsList(silent = false) {
   try {
     const res = await apiCall('listReports', {}, silent);
     STATE.reportsCache = res.reports || [];
+     populateYearSelectors();
+     renderBackupDataView();
     renderDaftarLaporanView();
     populateGroupBayarDropdown();
     renderGroupCards();
@@ -2523,7 +2831,9 @@ function buildReportGroupsSummary() {
   const byId = new Map();
   const byNomor = new Map();
 
-  sortGroupsOldestFirst(STATE.groupsCache).forEach(g => {
+  sortGroupsOldestFirst(STATE.groupsCache)
+  .filter(g => getGroupYear(g) === STATE.selectedYear)
+  .forEach(g => {
     const key = 'GRP:' + g.id;
     const obj = {
       key,
@@ -2542,7 +2852,9 @@ function buildReportGroupsSummary() {
     if (g.nomorSk) byNomor.set(normKey(g.nomorSk), obj);
   });
 
-  (STATE.reportsCache || []).forEach(r => {
+  (STATE.reportsCache || [])
+  .filter(r => getReportYear(r) === STATE.selectedYear)
+  .forEach(r => {
     let target = null;
     if (r.groupId && byId.has(r.groupId)) target = byId.get(r.groupId);
     else if (r.nomorSk && byNomor.has(normKey(r.nomorSk))) target = byNomor.get(normKey(r.nomorSk));
@@ -2849,6 +3161,7 @@ function renderReportsTable(sourceList = null) {
     const lampHtml = lampCount > 0
       ? `<div class="ket-item ket-ok">📎 Lampiran: <b>Lengkap (${lampCount} foto)</b></div>`
       : `<div class="ket-item ket-warn">📎 Lampiran: <b>Belum ada lampiran</b></div>`;
+    const lapPrintHtml = formatPrintSummaryHtml('Laporan', '📄', r.printLaporan);
     const hadirHtml = formatPrintSummaryHtml('Daftar Hadir', '📋', r.printHadir);
     const bayarHtml = formatPrintSummaryHtml('Daftar Bayar', '💰', r.printBayar);
     const lockInfoHtml = r.editLocked
@@ -4325,39 +4638,54 @@ async function generateAttendanceExcel(report, days, peserta) {
 }
 
 // ==================== EKSPOR DAFTAR BAYAR (PER KEGIATAN & KELOMPOK) ====================
+function computePayrollRowsFromPeserta(pesertaArr, fallbackNominal = 0) {
+  return (pesertaArr || []).map(p => {
+    const satuan = Number(p.satuan || fallbackNominal || 0);
+    const jumlahKegiatan = Math.max(1, Number(p.jumlahKegiatan || 1));
+    const kotor = satuan * jumlahKegiatan;
+    const rate = getTaxRate(p.pangkat, p.golongan);
+    const pajak = Math.round(kotor * rate);
+    return {
+      nama: p.nama, jabatan: p.jabatan || '', pangkat: p.pangkat || '', golongan: p.golongan || '',
+      satuan, jumlahKegiatan, kotor, rate, pajak, bersih: kotor - pajak
+    };
+  });
+}
+
 function computePayrollRows(reportsList, isGroupMode, masterPesertaOrder = []) {
   if (!isGroupMode) {
     const rep = reportsList[0];
-    return (rep.peserta || []).map(p => {
-      const satuan = Number(p.satuan || rep.nominalDefault || 0);
-      const kotor = satuan;
-      const rate = getTaxRate(p.pangkat, p.golongan);
-      const pajak = Math.round(kotor * rate);
-      return {
-        nama: p.nama, jabatan: p.jabatan || '', pangkat: p.pangkat || '', golongan: p.golongan || '',
-        satuan, jumlahKegiatan: 1, kotor, rate, pajak, bersih: kotor - pajak
-      };
-    });
+    const firstList = (Array.isArray(rep.daftarBayarList) && rep.daftarBayarList.length)
+      ? rep.daftarBayarList[0].peserta
+      : (rep.peserta || []);
+    return computePayrollRowsFromPeserta(firstList, rep.nominalDefault || 0);
   }
 
   const map = new Map();
   reportsList.forEach(rep => {
-    const seen = new Set();
-    (rep.peserta || []).forEach(p => {
-      const key = normKey(p.nama);
-      if (!key || seen.has(key)) return;
-      seen.add(key);
-      const satuan = Number(p.satuan || rep.nominalDefault || 0);
-      if (!map.has(key)) {
-        map.set(key, {
-          nama: p.nama.trim(), jabatan: p.jabatan || '', pangkat: p.pangkat || '',
-          golongan: p.golongan || '', satuan, jumlahKegiatan: 1
-        });
-      } else {
-        const cur = map.get(key);
-        cur.jumlahKegiatan += 1;
-        if (!cur.satuan && satuan) cur.satuan = satuan;
-      }
+    const dbSets = (Array.isArray(rep.daftarBayarList) && rep.daftarBayarList.length)
+      ? rep.daftarBayarList.map(db => db.peserta || [])
+      : [rep.peserta || []];
+
+    dbSets.forEach(pesertaSet => {
+      const seenInSet = new Set();
+      pesertaSet.forEach(p => {
+        const key = normKey(p.nama);
+        if (!key || seenInSet.has(key)) return;
+        seenInSet.add(key);
+        const satuan = Number(p.satuan || rep.nominalDefault || 0);
+        const addQty = Math.max(1, Number(p.jumlahKegiatan || 1));
+        if (!map.has(key)) {
+          map.set(key, {
+            nama: p.nama.trim(), jabatan: p.jabatan || '', pangkat: p.pangkat || '',
+            golongan: p.golongan || '', satuan, jumlahKegiatan: addQty
+          });
+        } else {
+          const cur = map.get(key);
+          cur.jumlahKegiatan += addQty;
+          if (!cur.satuan && satuan) cur.satuan = satuan;
+        }
+      });
     });
   });
 
@@ -4398,6 +4726,93 @@ function computePayrollRows(reportsList, isGroupMode, masterPesertaOrder = []) {
   });
 }
 window.exportPayrollSingleById = async function (id, format) {
+  setLoading(true, 'Menyiapkan Daftar Bayar...');
+  try {
+    const report = await fetchFullReport(id);
+    const dbList = (Array.isArray(report.daftarBayarList) && report.daftarBayarList.length)
+      ? report.daftarBayarList
+      : [{ id: 'DB-1', nama: 'Daftar Bayar 1', judulOverride: '', peserta: report.peserta || [] }];
+
+    const validDbs = dbList.filter(db => Array.isArray(db.peserta) && db.peserta.length > 0);
+    if (!validDbs.length) return showToast('Daftar peserta masih kosong.', 'warn');
+
+    if (validDbs.length === 1) {
+      await printSingleDaftarBayarEntry(report, validDbs[0], format);
+      return;
+    }
+
+    // Jika lebih dari 1 Daftar Bayar, tampilkan modal pilihan
+    STATE.pickDbContext = { report, validDbs, format };
+    document.getElementById('pick-db-subtitle').textContent =
+      `${report.judulLaporan || report.id} — Format ${format.toUpperCase()} (${validDbs.length} Daftar Bayar)`;
+    const box = document.getElementById('pick-db-list');
+    box.innerHTML = '';
+    validDbs.forEach((db, idx) => {
+      const rows = computePayrollRowsFromPeserta(db.peserta, report.nominalDefault || 0);
+      const totBersih = rows.reduce((a, x) => a + x.bersih, 0);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'move-target-item';
+      btn.innerHTML = `
+        <strong>${idx + 1}. ${escapeHtml(db.nama || ('Daftar Bayar ' + (idx + 1)))}</strong>
+        <small>👥 ${rows.length} Peserta • ✅ Total Bersih: Rp ${formatRupiah(totBersih)}</small>
+      `;
+      btn.onclick = async () => {
+        closePickDbModal();
+        await printSingleDaftarBayarEntry(report, db, format);
+      };
+      box.appendChild(btn);
+    });
+    document.getElementById('modal-pick-daftar-bayar').classList.remove('hidden');
+  } catch (e) {
+    showToast('Gagal mencetak Daftar Bayar: ' + e.message, 'error');
+  } finally {
+    setLoading(false);
+  }
+};
+
+function closePickDbModal() {
+  document.getElementById('modal-pick-daftar-bayar').classList.add('hidden');
+  STATE.pickDbContext = null;
+}
+
+async function printSingleDaftarBayarEntry(report, db, format) {
+  const rows = computePayrollRowsFromPeserta(db.peserta, report.nominalDefault || 0);
+  const safeBase = (report.judulLaporan || 'Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 35);
+  const safeDb = (db.nama || 'DB').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 20);
+  const meta = {
+    judulTim: db.judulOverride || report.judulSk || report.judulLaporan || '',
+    nomorSk: report.nomorSk || '-',
+    tanggalSk: formatTanggalIndo(report.tanggalSk, false) || '-',
+    namaPpk: report.namaPpk || '(Nama PPK)',
+    nipPpk: report.nipPpk || '-',
+    namaBendahara: report.namaBendahara || '(Nama Bendahara)',
+    nipBendahara: report.nipBendahara || '-',
+    filePrefix: `Daftar_Bayar_${safeBase}_${safeDb}`
+  };
+  if (format === 'pdf') generatePayrollPDF(meta, rows);
+  else await generatePayrollExcel(meta, rows);
+
+  await logClientActivity('CETAK_DAFTAR_BAYAR', 'LAPORAN', report.id, report.judulLaporan || report.id,
+    `Cetak ${db.nama} format ${format.toUpperCase()}`, { printFormat: format });
+  loadReportsList(true);
+  showToast(`${db.nama} berhasil dicetak (${format.toUpperCase()}).`, 'success');
+}
+
+async function printAllDaftarBayarEntries() {
+  const ctx = STATE.pickDbContext;
+  if (!ctx) return;
+  const { report, validDbs, format } = ctx;
+  closePickDbModal();
+  setLoading(true, `Mencetak ${validDbs.length} Daftar Bayar sekaligus...`);
+  try {
+    for (let i = 0; i < validDbs.length; i++) {
+      await printSingleDaftarBayarEntry(report, validDbs[i], format);
+    }
+  } finally {
+    setLoading(false);
+  }
+}
   setLoading(true, 'Menyiapkan Daftar Bayar Per Kegiatan...');
   try {
     const report = await fetchFullReport(id);
@@ -4919,12 +5334,280 @@ async function exportActivityLogsExcel() {
 }
 
 async function clearActivityLogsAdmin() {
-  if (!confirm('Yakin ingin menghapus seluruh riwayat log aktivitas? Tindakan ini tidak dapat dibatalkan.')) return;
-  setLoading(true, 'Membersihkan log aktivitas...');
+  const selectedUser = document.getElementById('filter-log-user')?.value || '';
+  const msg = selectedUser
+    ? `Hapus seluruh riwayat Log Aktivitas milik user "@${selectedUser}"?\n(Jika ingin menghapus SEMUA user, ubah filter Pengguna ke "Semua Pengguna" terlebih dahulu.)`
+    : 'Yakin ingin menghapus SELURUH riwayat Log Aktivitas semua pengguna? Tindakan ini tidak dapat dibatalkan.';
+  if (!confirm(msg)) return;
+
+  setLoading(true, 'Menghapus log aktivitas...');
   try {
-    const res = await apiCall('clearActivityLogs', {});
-    showToast(res.message || 'Log aktivitas dibersihkan.', 'success');
+    const res = await apiCall('clearActivityLogs', { targetUsername: selectedUser });
+    showToast(res.message || 'Log aktivitas berhasil dihapus.', 'success');
     await loadActivityLogs(true);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
+}
+
+// ==================== BACKUP DATA KEGIATAN KE EXCEL (SESUAI TEMPLATE UPLOAD) ====================
+function renderBackupDataView() {
+  const container = document.getElementById('backup-groups-container');
+  if (!container) return;
+
+  const q = (document.getElementById('search-backup')?.value || '').toLowerCase();
+  const groups = buildReportGroupsSummary().filter(g => g.reports.length > 0);
+  const filteredGroups = groups.map(g => {
+    const reps = g.reports.filter(r =>
+      (`${g.judulSk} ${g.nomorSk} ${r.judulLaporan} ${r.lokasi || ''}`).toLowerCase().includes(q)
+    );
+    return { ...g, reports: reps };
+  }).filter(g => g.reports.length > 0);
+
+  if (!filteredGroups.length) {
+    container.innerHTML = `<div class="center muted" style="padding:24px;">Tidak ada kegiatan pada tahun ${escapeHtml(STATE.selectedYear)} yang dapat dibackup.</div>`;
+    updateBackupSelectionUI();
+    return;
+  }
+
+  container.innerHTML = '';
+  filteredGroups.forEach(g => {
+    const box = document.createElement('div');
+    box.className = 'backup-group-box';
+    const allInGrpChecked = g.reports.every(r => STATE.backupSelectedIds.has(r.id));
+    box.innerHTML = `
+      <div class="backup-group-head">
+        <label>
+          <input type="checkbox" class="bulk-checkbox backup-grp-cb" data-gkey="${escapeHtml(g.key)}" ${allInGrpChecked ? 'checked' : ''}>
+          <span>📁 ${escapeHtml(g.judulSk || '(Tanpa Judul SK)')}</span>
+        </label>
+        <span class="badge badge-blue">${g.reports.length} Kegiatan • SK: ${escapeHtml(g.nomorSk || '-')}</span>
+      </div>
+      <div class="backup-items-list"></div>
+    `;
+
+    const listEl = box.querySelector('.backup-items-list');
+    g.reports.forEach((r, idx) => {
+      const checked = STATE.backupSelectedIds.has(r.id);
+      const tgl = r.tanggalMulai ? formatTanggalIndo(r.tanggalMulai, false) : 'Tanggal belum diisi';
+      const row = document.createElement('label');
+      row.className = 'backup-item-row';
+      row.innerHTML = `
+        <input type="checkbox" class="bulk-checkbox backup-item-cb" data-id="${escapeHtml(r.id)}" data-gkey="${escapeHtml(g.key)}" ${checked ? 'checked' : ''}>
+        <div>
+          <div><b>${idx + 1}. ${escapeHtml(r.judulLaporan)}</b></div>
+          <small class="muted">📅 ${escapeHtml(tgl)}${r.lokasi ? ' • 📍 ' + escapeHtml(r.lokasi) : ''}</small>
+        </div>
+      `;
+      row.querySelector('.backup-item-cb').addEventListener('change', (e) => {
+        if (e.target.checked) STATE.backupSelectedIds.add(r.id);
+        else STATE.backupSelectedIds.delete(r.id);
+        updateBackupSelectionUI();
+      });
+      listEl.appendChild(row);
+    });
+
+    box.querySelector('.backup-grp-cb').addEventListener('change', (e) => {
+      const val = e.target.checked;
+      g.reports.forEach(r => {
+        if (val) STATE.backupSelectedIds.add(r.id);
+        else STATE.backupSelectedIds.delete(r.id);
+      });
+      box.querySelectorAll('.backup-item-cb').forEach(cb => { cb.checked = val; });
+      updateBackupSelectionUI();
+    });
+
+    container.appendChild(box);
+  });
+  updateBackupSelectionUI();
+}
+
+function updateBackupSelectionUI() {
+  const countEl = document.getElementById('backup-selected-count');
+  const checkAll = document.getElementById('check-all-backup');
+  const visibleCbs = Array.from(document.querySelectorAll('#backup-groups-container .backup-item-cb'));
+  const checkedVisible = visibleCbs.filter(c => c.checked).length;
+
+  if (countEl) countEl.textContent = `${STATE.backupSelectedIds.size} kegiatan dipilih`;
+  if (checkAll) {
+    checkAll.checked = visibleCbs.length > 0 && checkedVisible === visibleCbs.length;
+    checkAll.indeterminate = checkedVisible > 0 && checkedVisible < visibleCbs.length;
+  }
+  document.querySelectorAll('#backup-groups-container .backup-grp-cb').forEach(gcb => {
+    const key = gcb.dataset.gkey;
+    const items = Array.from(document.querySelectorAll(`#backup-groups-container .backup-item-cb[data-gkey="${CSS.escape(key)}"]`));
+    const cnt = items.filter(c => c.checked).length;
+    gcb.checked = items.length > 0 && cnt === items.length;
+    gcb.indeterminate = cnt > 0 && cnt < items.length;
+  });
+}
+
+async function exportReportsBackupExcel(reportIds, fileLabel = '') {
+  if (!window.ExcelJS) return showToast('Library Excel belum termuat.', 'error');
+  if (!Array.isArray(reportIds) || !reportIds.length) {
+    return showToast('Centang minimal 1 kegiatan terlebih dahulu.', 'warn');
+  }
+
+  setLoading(true, `Mengambil ${reportIds.length} data kegiatan untuk backup Excel...`, 35);
+  try {
+    const res = await apiCall('getReportsFullBatch', { ids: reportIds });
+    const fullReports = sortReportsByActivityDate((res.reports || []).map(r => {
+      const wt0 = (r.waktuTempat && r.waktuTempat[0]) || {};
+      return { ...r, tanggalMulai: wt0.tanggalMulai || '' };
+    }));
+    if (!fullReports.length) return showToast('Data kegiatan tidak ditemukan.', 'warn');
+
+    setLoading(true, 'Menyusun file Excel sesuai template upload...', 75);
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Data_Laporan');
+    const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+
+    ws.columns = [
+      { header: 'Judul Laporan *', width: 34 },
+      { header: 'Tanggal Mulai (YYYY-MM-DD) *', width: 22 },
+      { header: 'Tanggal Selesai (Opsional)', width: 20 },
+      { header: 'Lokasi / Tempat *', width: 28 },
+      { header: 'Nama Sesi / Sub-Kegiatan (Opsional)', width: 24 },
+      { header: 'Latar Belakang', width: 42 },
+      { header: 'Pengantar Dasar (Opsional)', width: 28 },
+      { header: 'Dasar Kegiatan (1 poin/baris)', width: 38 },
+      { header: 'Pengantar Tujuan (Opsional)', width: 28 },
+      { header: 'Tujuan Kegiatan (1 poin/baris)', width: 38 },
+      { header: 'Pengantar Manfaat (Opsional)', width: 28 },
+      { header: 'Manfaat Kegiatan (1 poin/baris)', width: 38 },
+      { header: 'Pengantar Sasaran (Opsional)', width: 28 },
+      { header: 'Sasaran Kegiatan (1 poin/baris)', width: 36 },
+      { header: 'Tata Letak Diagram (vertical/zigzag)', width: 22 },
+      { header: 'Diagram Alur (Judul | Deskripsi per baris)', width: 42 },
+      { header: 'Pengantar Kegiatan (Opsional)', width: 28 },
+      { header: 'Kegiatan Dilaksanakan (Judul | Poin1 ; Poin2)', width: 44 },
+      { header: 'Pengantar Konseptual (Opsional)', width: 28 },
+      { header: 'Konseptual (Judul | Uraian1 ; Uraian2)', width: 44 },
+      { header: 'Hasil Kegiatan (Judul | Hasil1 ; Hasil2)', width: 44 },
+      { header: 'Kesimpulan', width: 42 },
+      { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
+      { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 }
+    ];
+
+    const head = ws.getRow(1);
+    head.height = 30;
+    head.eachCell(c => {
+      c.font = { bold: true, size: 10 };
+      c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDBEAFE' } };
+      c.border = thin;
+    });
+
+    const formatBlocks = (blocks) => (blocks || []).map(b => {
+      const subs = (b.subItems || []).filter(Boolean);
+      return subs.length ? `${b.judul || ''} | ${subs.join(' ; ')}` : (b.judul || '');
+    }).filter(Boolean).join('\n');
+
+    const formatDiag = (items) => (items || []).map(d =>
+      d.deskripsi ? `${d.judul || ''} | ${d.deskripsi}` : (d.judul || '')
+    ).filter(Boolean).join('\n');
+
+    fullReports.forEach(r => {
+      const wt0 = (r.waktuTempat && r.waktuTempat[0]) || {};
+      const row = ws.addRow([
+        r.judulLaporan || '',
+        normalizeIsoDate(wt0.tanggalMulai) || '',
+        normalizeIsoDate(wt0.tanggalSelesai) || '',
+        wt0.tempat || '',
+        wt0.subKegiatan || '',
+        r.latarBelakang || '',
+        r.dasarIntro || '',
+        (r.dasarKegiatan || []).join('\n'),
+        r.tujuanIntro || '',
+        (r.tujuanKegiatan || []).join('\n'),
+        r.manfaatIntro || '',
+        (r.manfaatKegiatan || []).join('\n'),
+        r.sasaranIntro || '',
+        (r.sasaranKegiatan || []).join('\n'),
+        r.diagramLayout || 'vertical',
+        formatDiag(r.diagramAlur),
+        r.kegiatanIntro || '',
+        formatBlocks(r.kegiatanDilaksanakan),
+        r.konseptualIntro || '',
+        formatBlocks(r.konseptual),
+        formatBlocks(r.hasilKegiatan),
+        r.kesimpulan || '',
+        r.rekomendasiIntro || '',
+        (r.rekomendasiKebijakan || []).join('\n')
+      ]);
+      row.eachCell(c => {
+        c.alignment = { vertical: 'top', wrapText: true };
+        c.border = thin;
+      });
+    });
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    const buf = await wb.xlsx.writeBuffer();
+    const stamp = normalizeIsoDate(new Date()) || STATE.selectedYear;
+    const tag = fileLabel ? ('_' + fileLabel.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 30)) : ('_' + STATE.selectedYear);
+    downloadBlob(
+      new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      `Backup_Kegiatan${tag}_${stamp}.xlsx`
+    );
+    showToast(`Backup berhasil diunduh (${fullReports.length} kegiatan) dalam format Template Upload Excel.`, 'success');
+  } catch (err) {
+    showToast('Gagal membuat backup Excel: ' + err.message, 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ==================== ADMIN: HAPUS RIWAYAT CETAK & EDIT LAPORAN ====================
+function openClearReportHistoryModal(groupId = '') {
+  if (!STATE.user || STATE.user.role !== 'admin') return;
+  STATE.clearHistGroupId = groupId || '';
+  const uSel = document.getElementById('clear-hist-user');
+  if (uSel) {
+    uSel.innerHTML = '<option value="">🌐 Semua Pengguna (Hapus Seluruh Riwayat)</option>' +
+      (STATE.usersCache || []).map(u =>
+        `<option value="${escapeHtml(u.username)}">${escapeHtml(u.namaLengkap)} (@${escapeHtml(u.username)})</option>`
+      ).join('');
+  }
+  const scopeSel = document.getElementById('clear-hist-scope');
+  if (scopeSel) {
+    const grpOpt = scopeSel.querySelector('option[value="group"]');
+    if (grpOpt) grpOpt.disabled = !groupId;
+    scopeSel.value = groupId ? 'group' : 'all';
+  }
+  ['ch-edit', 'ch-laporan', 'ch-hadir', 'ch-bayar'].forEach(id => {
+    const cb = document.getElementById(id);
+    if (cb) cb.checked = true;
+  });
+  document.getElementById('modal-clear-report-history').classList.remove('hidden');
+}
+
+function closeClearReportHistoryModal() {
+  document.getElementById('modal-clear-report-history').classList.add('hidden');
+}
+
+async function confirmClearReportHistory() {
+  const targetUsername = document.getElementById('clear-hist-user')?.value || '';
+  const scope = document.getElementById('clear-hist-scope')?.value || 'all';
+  const groupId = scope === 'group' ? STATE.clearHistGroupId : '';
+  const clearEdit = !!document.getElementById('ch-edit')?.checked;
+  const clearLaporan = !!document.getElementById('ch-laporan')?.checked;
+  const clearHadir = !!document.getElementById('ch-hadir')?.checked;
+  const clearBayar = !!document.getElementById('ch-bayar')?.checked;
+
+  if (!clearEdit && !clearLaporan && !clearHadir && !clearBayar) {
+    return showToast('Pilih minimal satu jenis riwayat yang akan dihapus.', 'warn');
+  }
+  const whoText = targetUsername ? `milik user "@${targetUsername}"` : 'SEMUA PENGGUNA';
+  if (!confirm(`Yakin ingin menghapus riwayat cetak/edit ${whoText}?`)) return;
+
+  setLoading(true, 'Menghapus riwayat cetak & edit kegiatan...');
+  try {
+    const res = await apiCall('clearReportHistory', {
+      targetUsername, groupId, clearEdit, clearLaporan, clearHadir, clearBayar
+    });
+    closeClearReportHistoryModal();
+    showToast(res.message || 'Riwayat berhasil dihapus.', 'success');
+    await loadReportsList(true);
   } catch (e) {} finally {
     setLoading(false);
   }
@@ -4999,6 +5682,7 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
       judulSk: document.getElementById('grp-judul-sk').value.trim(),
       nomorSk: document.getElementById('grp-nomor-sk').value.trim(),
       tanggalSk: normalizeIsoDate(document.getElementById('grp-tanggal-sk').value),
+      tahun: (normalizeIsoDate(document.getElementById('grp-tanggal-sk').value) || '').slice(0, 4) || STATE.selectedYear,
       nominalDefault: parseNumberFormatted(document.getElementById('grp-nominal-default').value),
       namaPpk: document.getElementById('grp-nama-ppk').value.trim(),
       nipPpk: document.getElementById('grp-nip-ppk').value.trim(),
@@ -5063,13 +5747,13 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
     showStage(2);
     showToast('Form disiapkan untuk kegiatan baru dalam kelompok ini.');
   });
-  document.getElementById('btn-reload-grp-peserta').addEventListener('click', () => {
-    if (!STATE.activeGroup) return;
-    document.getElementById('peserta-tbody').innerHTML = '';
-    (STATE.activeGroup.peserta || []).forEach(p => window.addPesertaRow(p));
-    if (!(STATE.activeGroup.peserta || []).length) window.addPesertaRow();
-    showToast('Daftar peserta kelompok dimuat ulang.', 'success');
-  });
+  document.getElementById('btn-apply-nominal').addEventListener('click', () => {
+  const val = formatNumberInputVal(document.getElementById('rep-nominal-default').value);
+  document.getElementById('rep-nominal-default').value = val;
+  document.querySelectorAll('#daftar-bayar-container .p-satuan').forEach(inp => { inp.value = val; });
+  document.querySelectorAll('#daftar-bayar-container .db-card').forEach(updateDaftarBayarCardSubtotal);
+  showToast('Nominal satuan diterapkan ke semua daftar bayar & peserta.', 'success');
+});
 
   const saveHandler = async () => {
     const report = collectReportFromForm();
@@ -5238,6 +5922,56 @@ document.getElementById('btn-grp-apply-nominal').addEventListener('click', () =>
   };
   window.addEventListener('hashchange', onRouteChange);
   window.addEventListener('popstate', onRouteChange);
+
+   // Filter Tahun (Sinkron di Buat Laporan, Daftar Laporan & Backup Data)
+  ['filter-year-buat', 'filter-year-daftar', 'filter-year-backup'].forEach(id => {
+    const sel = document.getElementById(id);
+    if (sel) sel.addEventListener('change', (e) => setSelectedYear(e.target.value));
+  });
+
+  // Multi Daftar Bayar (Tambah & Modal Pilih Cetak)
+  document.getElementById('btn-add-daftar-bayar').addEventListener('click', () => {
+    const gPeserta = (STATE.activeGroup && Array.isArray(STATE.activeGroup.peserta))
+      ? STATE.activeGroup.peserta.map(p => ({ ...p, jumlahKegiatan: 1 }))
+      : [];
+    addDaftarBayarCard({ peserta: gPeserta });
+  });
+  document.getElementById('btn-close-pick-db').addEventListener('click', closePickDbModal);
+  document.getElementById('btn-cancel-pick-db').addEventListener('click', closePickDbModal);
+  document.getElementById('btn-pick-db-all').addEventListener('click', printAllDaftarBayarEntries);
+
+  // Backup Data (Menu Backup & Tombol Bulk di Daftar Laporan)
+  document.getElementById('btn-bulk-backup-excel').addEventListener('click', () => {
+    exportReportsBackupExcel(Array.from(STATE.selectedReportIds), 'Terpilih');
+  });
+  document.getElementById('btn-refresh-backup').addEventListener('click', async () => {
+    await loadGroupsList(true);
+    await loadReportsList(false);
+    renderBackupDataView();
+  });
+  document.getElementById('search-backup').addEventListener('input', renderBackupDataView);
+  document.getElementById('check-all-backup').addEventListener('change', (e) => {
+    const val = e.target.checked;
+    document.querySelectorAll('#backup-groups-container .backup-item-cb').forEach(cb => {
+      cb.checked = val;
+      if (val) STATE.backupSelectedIds.add(cb.dataset.id);
+      else STATE.backupSelectedIds.delete(cb.dataset.id);
+    });
+    updateBackupSelectionUI();
+  });
+  document.getElementById('btn-download-backup-excel').addEventListener('click', () => {
+    exportReportsBackupExcel(Array.from(STATE.backupSelectedIds), STATE.selectedYear);
+  });
+
+  // Admin: Hapus Riwayat Cetak/Edit Laporan
+  document.getElementById('btn-open-clear-report-history').addEventListener('click', () => openClearReportHistoryModal(''));
+  document.getElementById('btn-detail-clear-history').addEventListener('click', () => {
+    const grp = buildReportGroupsSummary().find(g => g.key === STATE.selectedReportGroupKey);
+    openClearReportHistoryModal(grp ? grp.groupId : '');
+  });
+  document.getElementById('btn-close-clear-hist').addEventListener('click', closeClearReportHistoryModal);
+  document.getElementById('btn-cancel-clear-hist').addEventListener('click', closeClearReportHistoryModal);
+  document.getElementById('btn-confirm-clear-hist').addEventListener('click', confirmClearReportHistory);
 
   initAuthUI();
 });
