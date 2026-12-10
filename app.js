@@ -4303,6 +4303,17 @@ function parseTableBlockFromExcelLines(lines, defaultCaption = '', defaultCapPos
       colModes = rest.split('|').map(x => (/fit|sesuai|isi|auto/i.test(x) ? 'fit' : 'standar'));
       return;
     }
+     if (/^(perataan\s*kolom|rata\s*kolom|align)\s*:/i.test(ln)) {
+    const rest = ln.replace(/^(perataan\s*kolom|rata\s*kolom|align)\s*:\s*/i, '').trim();
+    colAligns = rest.split('|').map(x => {
+      const k = x.trim().toLowerCase();
+      if (/mid|tengah|center/.test(k)) return 'center';
+      if (/kanan|right/.test(k)) return 'right';
+      if (/justify|kiri[\s-]*kanan/.test(k)) return 'justify';
+      return 'left';
+    });
+    return;
+  }
     dataLines.push(ln);
   });
 
@@ -4333,6 +4344,10 @@ function serializeTableBlockForExcel(tbl, includeIntroAndCaption = true) {
   if (modes.some(m => m === 'fit')) {
     lines.push('Lebar Kolom: ' + headers.map((_, i) => (modes[i] === 'fit' ? 'fit' : 'standar')).join(' | '));
   }
+   const aligns = Array.isArray(tbl.colAligns) ? tbl.colAligns : [];
+if (aligns.some(a => a && a !== 'left')) {
+  lines.push('Perataan Kolom: ' + headers.map((_, i) => normalizeColAlignVal(aligns[i])).join(' | '));
+}
   if (headers.length) lines.push(headers.map(encodeTableCellExcel).join(' | '));
   (tbl.rows || []).forEach(r => {
     if (Array.isArray(r) && r.some(c => String(c || '').trim() !== '')) {
@@ -7079,6 +7094,15 @@ async function prepareChaptersWithDiagrams(report) {
         } else if (emb.kind === 'chart' && emb.chartData) {
           const svgObj = buildChartSVG(emb.chartData);
           emb.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
+           } else if (emb.kind === 'chart' && emb.chartData) {
+        const cd = emb.chartData;
+        addExcelTableBlock('Sisipan Grafik', {
+          intro: cd.title || '',
+          caption: emb.caption || cd.caption || '',
+          captionPos: emb.captionPos || 'bottom',
+          headers: ['Kategori', ...(cd.series || ['Nilai'])],
+          rows: (cd.rows || []).map(r => [r.label || '', ...(r.values || [])])
+        });
         }
       }
     }
@@ -7430,6 +7454,7 @@ const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = nu
       } else if (emb.kind === 'diagram' && emb.png) {
         renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.90);
       } else if (emb.kind === 'chart' && emb.png) {
+        pushDocxVisual(emb.png.dataUrl, emb.png.width, emb.png.height, emb.caption, emb.captionPos || 'bottom', 520, 380);
         renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.92, 118);
       } else if (emb.kind === 'image' && emb.dataUrl) {
         const dim = await getImageDimensions(emb.dataUrl);
@@ -7522,6 +7547,19 @@ const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = nu
             sub.diagramMeta && sub.diagramMeta.caption,
             (sub.diagramMeta && sub.diagramMeta.captionPos) || 'bottom',
             0.90
+          );
+        }
+        await renderEmbedsAtPdf(sub.embeds, 'after', 0);
+         } else if (sub.type === 'chart') {
+        await renderEmbedsAtPdf(sub.embeds, 'before', 0);
+        if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
+        if (sub.png) {
+          renderVisualWithCaptionToPdf(
+            sub.png,
+            sub.chartData && sub.chartData.caption,
+            (sub.chartData && sub.chartData.captionPos) || 'bottom',
+            0.92,
+            118
           );
         }
         await renderEmbedsAtPdf(sub.embeds, 'after', 0);
@@ -7757,6 +7795,14 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
       }))
     });
 
+    const docxAlignMap = {
+      left: AlignmentType.LEFT,
+      center: AlignmentType.CENTER,
+      right: AlignmentType.RIGHT,
+      justify: AlignmentType.JUSTIFIED
+    };
+    const normAligns = Array.from({ length: numCols }, (_, i) => normalizeColAlignVal(tbl.colAligns && tbl.colAligns[i]));
+
     const dataRows = rawR.map(r => new TableRow({
       children: Array.from({ length: numCols }, (_, ci2) => new TableCell({
         width: { size: colDxa[ci2], type: WidthType.DXA },
@@ -7764,7 +7810,7 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
         borders: cellBorders,
         margins: { top: 80, bottom: 80, left: 100, right: 100 },
         children: String(r[ci2] || '').split(/\r?\n/).map(ln => new Paragraph({
-          alignment: AlignmentType.LEFT,
+          alignment: docxAlignMap[normAligns[ci2]] || AlignmentType.LEFT,
           spacing: { before: 0, after: 40, line: 276 },
           children: buildDocxTextRuns(ln, { size: 21 })
         }))
@@ -7872,6 +7918,23 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
           );
         }
         await pushDocxEmbedsAt(sub.embeds, 'after', 0);
+         } else if (sub.type === 'chart') {
+        await pushDocxEmbedsAt(sub.embeds, 'before', 0);
+        if (sub.intro) {
+          String(sub.intro).split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
+        }
+        if (sub.png) {
+          pushDocxVisual(
+            sub.png.dataUrl,
+            sub.png.width,
+            sub.png.height,
+            sub.chartData && sub.chartData.caption,
+            (sub.chartData && sub.chartData.captionPos) || 'bottom',
+            520,
+            380
+          );
+        }
+        await pushDocxEmbedsAt(sub.embeds, 'after', 0);
       } else if (sub.type === 'blocks') {
         const blocks = sub.blocks || [];
         if (sub.intro) bodyChildren.push(pText(sub.intro, { indent: { firstLine: 567 } }));
@@ -7956,8 +8019,9 @@ async function generateReportExcel(report, prebuiltChapters = null) {
     });
     rows.forEach(rArr => {
       const dRow = ws.addRow(rArr.map(cv => toExcelRichText(cv, false, false)));
-      dRow.eachCell(c => {
-        c.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+      dRow.eachCell((c, colNum) => {
+        const alignVal = normalizeColAlignVal(tbl.colAligns && tbl.colAligns[colNum - 1]);
+        c.alignment = { horizontal: alignVal, vertical: 'top', wrapText: true };
         c.border = thin;
       });
     });
@@ -8002,6 +8066,15 @@ async function generateReportExcel(report, prebuiltChapters = null) {
         addRow(label, body || '-');
       } else if (sub.type === 'table' && sub.tableData) {
         addExcelTableBlock(label, sub.tableData);
+         } else if (sub.type === 'chart' && sub.chartData) {
+        const cd = sub.chartData;
+        addExcelTableBlock(label, {
+          intro: [sub.intro, cd.title].filter(Boolean).join('\n'),
+          caption: cd.caption || '',
+          captionPos: cd.captionPos || 'bottom',
+          headers: ['Kategori', ...(cd.series || ['Nilai'])],
+          rows: (cd.rows || []).map(r => [r.label || '', ...(r.values || [])])
+        });
       }
       addExcelEmbeds(sub.embeds);
     });
