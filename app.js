@@ -1730,13 +1730,49 @@ window.editGroupById = async function (id, returnTo = null, replaceRoute = false
 };
 
 window.deleteGroupById = async function (id) {
-  if (!confirm('Hapus kelompok laporan ini? (Laporan kegiatan yang sudah tersimpan tetap aman di Daftar Laporan)')) return;
-  setLoading(true, 'Menghapus kelompok...');
+  const grp = (STATE.groupsCache || []).find(g => g.id === id);
+  const grpName = grp ? (grp.judulSk || grp.nomorSk || id) : id;
+  const relatedReports = (STATE.reportsCache || []).filter(r =>
+    (r.groupId && r.groupId === id) || (!r.groupId && grp && grp.nomorSk && normKey(r.nomorSk) === normKey(grp.nomorSk))
+  );
+  const confirmMsg = relatedReports.length > 0
+    ? `Hapus kelompok "${grpName}" BESERTA seluruh ${relatedReports.length} kegiatan di dalamnya secara permanen?\n\n(Jika tidak ingin menghapus kegiatannya, klik Cancel lalu pindahkan kegiatan ke kelompok lain terlebih dahulu di menu Daftar Laporan.)`
+    : `Hapus kelompok laporan "${grpName}"?`;
+  if (!confirm(confirmMsg)) return;
+
+  setLoading(true, relatedReports.length > 0 ? `Menghapus kelompok & ${relatedReports.length} kegiatan...` : 'Menghapus kelompok...');
   try {
-    await apiCall('deleteGroup', { id });
-    showToast('Kelompok dihapus.', 'success');
-    await loadGroupsList(true);
-  } catch (e) {} finally { setLoading(false); }
+    const res = await apiCall('deleteGroup', { id, deleteReports: true });
+    if (STATE.activeGroup && STATE.activeGroup.id === id) STATE.activeGroup = null;
+    if (STATE.selectedReportGroupKey === 'GRP:' + id) STATE.selectedReportGroupKey = null;
+    STATE.selectedReportIds.clear();
+    showToast(res.message || 'Kelompok berhasil dihapus.', 'success');
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
+};
+
+window.deleteOrphanGroupReports = async function (groupKey) {
+  const grp = buildReportGroupsSummary().find(g => g.key === groupKey);
+  if (!grp || !grp.reports.length) return;
+  const editableIds = grp.reports.filter(r => r.canEdit !== false).map(r => r.id);
+  if (!editableIds.length) {
+    return showToast('Tidak ada kegiatan yang dapat dihapus pada kelompok ini (periksa izin akses / kunci).', 'warn');
+  }
+  const grpName = grp.judulSk || grp.nomorSk || 'Kelompok';
+  if (!confirm(`Hapus permanen sisa ${editableIds.length} kegiatan dari kelompok terhapus "${grpName}" agar tidak muncul lagi di Daftar Laporan?`)) return;
+
+  setLoading(true, `Menghapus ${editableIds.length} kegiatan...`);
+  try {
+    const res = await apiCall('deleteReportsBatch', { ids: editableIds });
+    if (STATE.selectedReportGroupKey === groupKey) STATE.selectedReportGroupKey = null;
+    STATE.selectedReportIds.clear();
+    showToast(res.message || 'Kelompok sisa berhasil dibersihkan.', 'success');
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
 };
 
 window.selectGroupById = async function (id, replaceRoute = false) {
@@ -2930,7 +2966,7 @@ function convertLegacyReportToUnifiedBabs(report = {}) {
     '2': {
       sasaran: { id: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', isStandard: true, intro: report.sasaranIntro || '', items: report.sasaranKegiatan || [] },
       waktu: { id: 'waktu', title: report.waktuTitle || 'Waktu dan Tempat Pelaksanaan', type: 'waktu', isStandard: true },
-      diagram: { id: 'diagram', title: 'Diagram Alur', type: 'diagram', isStandard: true, layout: report.diagramLayout || 'vertical', diagramItems: report.diagramAlur || [], diagramMeta: report.diagramMeta || {} }
+      diagram: { id: 'diagram', title: 'Diagram Alur', type: 'diagram', isStandard: true, intro: report.diagramIntro || '', layout: report.diagramLayout || 'vertical', diagramItems: report.diagramAlur || [], diagramMeta: report.diagramMeta || {} }
     },
     '3': {
       kegiatan: { id: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', isStandard: true, intro: report.kegiatanIntro || '', blocks: report.kegiatanDilaksanakan || [] },
@@ -3489,30 +3525,183 @@ function parseMultilineListFromCell(text) {
     .filter(Boolean);
 }
 
-function parseDiagramFromExcelCell(text) {
-  const lines = String(text || '')
-    .split(/\r?\n+/)
-    .map(l => l.trim())
-    .filter(Boolean);
-  const items = lines.map(ln => {
-    const clean = ln.replace(/^\d+[\.\)]\s*/, '').trim();
-    const pipeIdx = clean.indexOf('|');
-    if (pipeIdx !== -1) {
-      return {
-        judul: clean.slice(0, pipeIdx).trim(),
-        deskripsi: clean.slice(pipeIdx + 1).trim(),
-        arrow: 'down'
-      };
-    }
-    const dashMatch = clean.match(/^(.+?)\s+[—–\-]\s+(.+)$/);
-    if (dashMatch) {
-      return { judul: dashMatch[1].trim(), deskripsi: dashMatch[2].trim(), arrow: 'down' };
-    }
-    return { judul: clean, deskripsi: '', arrow: 'down' };
-  }).filter(it => it.judul || it.deskripsi);
+function normalizeDiagramLayoutExcel(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  if (/zigzag|zig-zag|ular/.test(v)) return 'zigzag';
+  if (/grouped|branch|bagan|bingkai/.test(v)) return 'grouped_branch';
+  return 'vertical';
+}
 
-  if (items.length) items[items.length - 1].arrow = 'none';
-  return items;
+function normalizeCaptionPosExcel(raw, defaultPos = 'top') {
+  const v = String(raw || '').trim().toLowerCase();
+  if (/atas|top/.test(v)) return 'top';
+  if (/bawah|bottom/.test(v)) return 'bottom';
+  return defaultPos;
+}
+
+function normalizeEmbedPlacementExcel(raw) {
+  const v = String(raw || '').trim().toLowerCase().replace(/\s+/g, '_');
+  if (!v || v === 'akhir' || v === 'after') return 'after';
+  if (v === 'awal' || v === 'before') return 'before';
+  const m = v.match(/^(?:setelah|after)_?(\d+)$/);
+  if (m) return 'after_' + Number(m[1]);
+  return 'after';
+}
+
+function formatEmbedPlacementExcel(val) {
+  if (val === 'before') return 'awal';
+  if (val && val.startsWith('after_')) return 'setelah_' + val.slice(6);
+  return 'akhir';
+}
+
+function encodeTableCellExcel(str) {
+  return String(str ?? '').trim().replace(/\r?\n/g, ' [br] ').replace(/\|/g, '/');
+}
+
+function decodeTableCellExcel(str) {
+  return String(str ?? '').replace(/\s*\[br\]\s*/gi, '\n').trim();
+}
+
+function parseDiagramBlockFromExcelLines(lines, defaultLayout = 'vertical') {
+  let intro = '';
+  let layout = normalizeDiagramLayoutExcel(defaultLayout);
+  const diagramMeta = { rightBoxText: '', bottomCaption: '', caption: '', captionPos: 'bottom' };
+  const items = [];
+  const validArrows = new Set(['down', 'right', 'left', 'both', 'dashed', 'none']);
+
+  (lines || []).forEach(rawLn => {
+    const ln = String(rawLn || '').trim();
+    if (!ln) return;
+    if (/^pengantar\s*:/i.test(ln)) { intro = ln.replace(/^pengantar\s*:\s*/i, '').trim(); return; }
+    if (/^(tata\s*letak|layout)\s*:/i.test(ln)) { layout = normalizeDiagramLayoutExcel(ln.replace(/^(tata\s*letak|layout)\s*:\s*/i, '')); return; }
+    if (/^(judul\s*diagram|judul)\s*:/i.test(ln)) {
+      const rest = ln.replace(/^(judul\s*diagram|judul)\s*:\s*/i, '').trim();
+      const parts = rest.split('|').map(x => x.trim());
+      diagramMeta.caption = parts[0] || '';
+      if (parts[1]) diagramMeta.captionPos = normalizeCaptionPosExcel(parts[1], 'bottom');
+      return;
+    }
+    if (/^(tujuan\s*kanan|kotak\s*kanan)\s*:/i.test(ln)) { diagramMeta.rightBoxText = decodeTableCellExcel(ln.replace(/^(tujuan\s*kanan|kotak\s*kanan)\s*:\s*/i, '')); return; }
+    if (/^(keterangan\s*bawah|caption\s*bawah)\s*:/i.test(ln)) { diagramMeta.bottomCaption = decodeTableCellExcel(ln.replace(/^(keterangan\s*bawah|caption\s*bawah)\s*:\s*/i, '')); return; }
+
+    const clean = ln.replace(/^\d+[\.\)]\s*/, '').trim();
+    const parts = clean.split('|').map(x => x.trim());
+    if (parts.length >= 2) {
+      const lastLower = parts[parts.length - 1].toLowerCase();
+      let arrow = 'down';
+      let deskripsi = parts[1] || '';
+      if (parts.length >= 3 && validArrows.has(lastLower)) {
+        arrow = lastLower;
+        deskripsi = parts.slice(1, -1).join(' | ').trim();
+      } else if (parts.length === 2 && validArrows.has(lastLower)) {
+        arrow = lastLower;
+        deskripsi = '';
+      } else {
+        deskripsi = parts.slice(1).join(' | ').trim();
+      }
+      items.push({ judul: parts[0], deskripsi, arrow });
+    } else {
+      const dashMatch = clean.match(/^(.+?)\s+[—–]\s+(.+)$/);
+      if (dashMatch) items.push({ judul: dashMatch[1].trim(), deskripsi: dashMatch[2].trim(), arrow: 'down' });
+      else items.push({ judul: clean, deskripsi: '', arrow: 'down' });
+    }
+  });
+
+  if (items.length && items[items.length - 1].arrow === 'down') {
+    items[items.length - 1].arrow = 'none';
+  }
+  return { intro, layout, items, diagramMeta };
+}
+
+function parseDiagramFromExcelCell(text, defaultLayout = 'vertical') {
+  const lines = String(text || '').split(/\r?\n+/);
+  return parseDiagramBlockFromExcelLines(lines, defaultLayout);
+}
+
+function serializeDiagramBlockForExcel(intro, layout, items, meta = {}, includeMetaHeader = true) {
+  const lines = [];
+  if (includeMetaHeader) {
+    if (intro) lines.push('Pengantar: ' + String(intro).trim());
+    if (layout && layout !== 'vertical') lines.push('Tata Letak: ' + layout);
+  }
+  if (meta && meta.caption) {
+    lines.push(`Judul Diagram: ${String(meta.caption).trim()} | ${meta.captionPos === 'top' ? 'atas' : 'bawah'}`);
+  }
+  if (meta && meta.rightBoxText) lines.push('Tujuan Kanan: ' + encodeTableCellExcel(meta.rightBoxText));
+  if (meta && meta.bottomCaption) lines.push('Keterangan Bawah: ' + encodeTableCellExcel(meta.bottomCaption));
+  (items || []).forEach((d, idx) => {
+    const j = String(d.judul || '').trim();
+    const desc = String(d.deskripsi || '').trim();
+    const arr = d.arrow || (idx === items.length - 1 ? 'none' : 'down');
+    const needArrow = (idx < items.length - 1 && arr !== 'down') || (idx === items.length - 1 && arr !== 'none');
+    if (desc && needArrow) lines.push(`${j} | ${desc} | ${arr}`);
+    else if (desc) lines.push(`${j} | ${desc}`);
+    else if (needArrow) lines.push(`${j} | ${arr}`);
+    else if (j) lines.push(j);
+  });
+  return lines.join('\n');
+}
+
+function parseTableBlockFromExcelLines(lines, defaultCaption = '', defaultCapPos = 'top') {
+  let intro = '';
+  let caption = defaultCaption;
+  let captionPos = defaultCapPos;
+  let colModes = [];
+  const dataLines = [];
+
+  (lines || []).forEach(rawLn => {
+    const ln = String(rawLn || '').trim();
+    if (!ln) return;
+    if (/^pengantar\s*:/i.test(ln)) { intro = ln.replace(/^pengantar\s*:\s*/i, '').trim(); return; }
+    if (/^(judul\s*tabel|judul)\s*:/i.test(ln)) {
+      const rest = ln.replace(/^(judul\s*tabel|judul)\s*:\s*/i, '').trim();
+      const parts = rest.split('|').map(x => x.trim());
+      caption = parts[0] || '';
+      if (parts[1]) captionPos = normalizeCaptionPosExcel(parts[1], 'top');
+      return;
+    }
+    if (/^(lebar\s*kolom|kolom)\s*:/i.test(ln)) {
+      const rest = ln.replace(/^(lebar\s*kolom|kolom)\s*:\s*/i, '').trim();
+      colModes = rest.split('|').map(x => (/fit|sesuai|isi|auto/i.test(x) ? 'fit' : 'standar'));
+      return;
+    }
+    dataLines.push(ln);
+  });
+
+  if (!dataLines.length) {
+    return { intro, caption, captionPos, headers: [], colModes: [], rows: [] };
+  }
+  const headers = dataLines[0].split('|').map(decodeTableCellExcel);
+  const numCols = Math.max(1, headers.length);
+  const normModes = Array.from({ length: numCols }, (_, i) => (colModes[i] === 'fit' ? 'fit' : 'standar'));
+  const rows = dataLines.slice(1).map(ln => {
+    const cells = ln.split('|').map(decodeTableCellExcel);
+    while (cells.length < numCols) cells.push('');
+    return cells.slice(0, numCols);
+  }).filter(r => r.some(c => c !== ''));
+
+  return { intro, caption, captionPos, headers, colModes: normModes, rows };
+}
+
+function serializeTableBlockForExcel(tbl, includeIntroAndCaption = true) {
+  if (!tbl) return '';
+  const lines = [];
+  if (includeIntroAndCaption) {
+    if (tbl.intro) lines.push('Pengantar: ' + String(tbl.intro).trim());
+    if (tbl.caption) lines.push(`Judul Tabel: ${String(tbl.caption).trim()} | ${tbl.captionPos === 'bottom' ? 'bawah' : 'atas'}`);
+  }
+  const headers = tbl.headers || [];
+  const modes = Array.isArray(tbl.colModes) ? tbl.colModes : [];
+  if (modes.some(m => m === 'fit')) {
+    lines.push('Lebar Kolom: ' + headers.map((_, i) => (modes[i] === 'fit' ? 'fit' : 'standar')).join(' | '));
+  }
+  if (headers.length) lines.push(headers.map(encodeTableCellExcel).join(' | '));
+  (tbl.rows || []).forEach(r => {
+    if (Array.isArray(r) && r.some(c => String(c || '').trim() !== '')) {
+      lines.push(r.map(encodeTableCellExcel).join(' | '));
+    }
+  });
+  return lines.join('\n');
 }
 
 function parseBlocksFromExcelCell(text) {
@@ -3541,10 +3730,67 @@ function parseBlocksFromExcelCell(text) {
   return blocks;
 }
 
+function serializeEmbedsForExcel(embeds) {
+  const lines = [];
+  (embeds || []).forEach(emb => {
+    if (!emb || emb.kind === 'image') return;
+    const place = formatEmbedPlacementExcel(emb.placement);
+    const cap = String(emb.caption || '').trim();
+    const pos = emb.captionPos === 'top' ? 'atas' : 'bawah';
+    if (emb.kind === 'table' && emb.tableData) {
+      lines.push(`@SISIPAN | tabel | ${place} | ${cap} | ${emb.captionPos === 'bottom' ? 'bawah' : 'atas'}`);
+      const tStr = serializeTableBlockForExcel(emb.tableData, false);
+      if (tStr) lines.push(tStr);
+    } else if (emb.kind === 'diagram' && (emb.diagramItems || []).length) {
+      lines.push(`@SISIPAN | diagram | ${place} | ${cap} | ${pos}`);
+      const dStr = serializeDiagramBlockForExcel('', emb.layout || 'vertical', emb.diagramItems, {
+        rightBoxText: emb.diagramMeta && emb.diagramMeta.rightBoxText,
+        bottomCaption: emb.diagramMeta && emb.diagramMeta.bottomCaption
+      }, true);
+      if (dStr) lines.push(dStr);
+    }
+  });
+  return lines.join('\n');
+}
+
+function parseEmbedChunksFromLines(embedGroups) {
+  const embeds = [];
+  (embedGroups || []).forEach((grp, idx) => {
+    if (!grp.length) return;
+    const parts = grp[0].split('|').map(x => x.trim());
+    const rawKind = (parts[1] || '').toLowerCase();
+    const placement = normalizeEmbedPlacementExcel(parts[2] || 'akhir');
+    const caption = parts[3] || '';
+    const body = grp.slice(1);
+    const id = 'emb_xls_' + Date.now() + '_' + idx;
+
+    if (/tabel|table/.test(rawKind)) {
+      const captionPos = normalizeCaptionPosExcel(parts[4] || 'atas', 'top');
+      const tableData = parseTableBlockFromExcelLines(body, caption, captionPos);
+      if (tableData.headers.length || tableData.rows.length) {
+        embeds.push({ id, kind: 'table', placement, caption: tableData.caption || caption, captionPos: tableData.captionPos || captionPos, tableData });
+      }
+    } else if (/diagram|alur|bagan/.test(rawKind)) {
+      const captionPos = normalizeCaptionPosExcel(parts[4] || 'bawah', 'bottom');
+      const dObj = parseDiagramBlockFromExcelLines(body, 'vertical');
+      if (dObj.items.length) {
+        dObj.diagramMeta.caption = dObj.diagramMeta.caption || caption;
+        dObj.diagramMeta.captionPos = captionPos;
+        embeds.push({
+          id, kind: 'diagram', placement,
+          caption: dObj.diagramMeta.caption, captionPos,
+          layout: dObj.layout, diagramItems: dObj.items, diagramMeta: dObj.diagramMeta
+        });
+      }
+    }
+  });
+  return embeds;
+}
+
 function serializeCustomSectionsForExcel(arr) {
   return (arr || []).map((s, idx) => {
     const sid = s.id || (`cs_${idx + 1}`);
-    const typeMap = { paragraphs: 'paragraf', list: 'poin', blocks: 'subbagian' };
+    const typeMap = { paragraphs: 'paragraf', list: 'poin', blocks: 'subbagian', table: 'tabel', diagram: 'diagram' };
     const tLabel = typeMap[s.type] || 'paragraf';
     const lines = [`## ${String(s.title || '').trim()} | ${tLabel} | id:${sid}`];
     if (s.type === 'paragraphs') {
@@ -3559,7 +3805,15 @@ function serializeCustomSectionsForExcel(arr) {
         if (subs.length) lines.push(`${String(b.judul || '').trim()} | ${subs.join(' ; ')}`);
         else if (String(b.judul || '').trim()) lines.push(String(b.judul).trim());
       });
+    } else if (s.type === 'table' && s.tableData) {
+      const tStr = serializeTableBlockForExcel(s.tableData, true);
+      if (tStr) lines.push(tStr);
+    } else if (s.type === 'diagram') {
+      const dStr = serializeDiagramBlockForExcel(s.intro || '', s.layout || 'vertical', s.diagramItems || s.items || [], s.diagramMeta || {}, true);
+      if (dStr) lines.push(dStr);
     }
+    const embStr = serializeEmbedsForExcel(s.embeds || []);
+    if (embStr) lines.push(embStr);
     return lines.join('\n');
   }).join('\n===\n');
 }
@@ -3574,7 +3828,7 @@ function parseCustomSectionsFromExcelCell(cellText, prefix = 'cs') {
     while (lines.length && !lines[0].trim()) lines.shift();
     if (!lines.length) return;
     let header = lines[0].trim();
-    let bodyLines = lines.slice(1);
+    const restLines = lines.slice(1);
     if (header.startsWith('##')) header = header.slice(2).trim();
     const parts = header.split('|').map(p => p.trim());
     const title = parts[0] || `Bagian Tambahan ${idx + 1}`;
@@ -3584,21 +3838,65 @@ function parseCustomSectionsFromExcelCell(cellText, prefix = 'cs') {
       if (parts[i].toLowerCase().startsWith('id:')) sid = parts[i].slice(3).trim();
     }
     if (!sid) sid = `${prefix}_${idx + 1}`;
-    const type = /poin|list/.test(rawType) ? 'list' : (/sub|block/.test(rawType) ? 'blocks' : 'paragraphs');
+    const type = /tabel|table/.test(rawType)
+      ? 'table'
+      : (/diagram|bagan|alur/.test(rawType)
+        ? 'diagram'
+        : (/poin|list/.test(rawType)
+          ? 'list'
+          : (/sub|block/.test(rawType) ? 'blocks' : 'paragraphs')));
 
+    // Pisahkan isi utama & blok @SISIPAN
+    const mainLines = [];
+    const embedGroups = [];
+    let curEmbed = null;
+    restLines.forEach(ln => {
+      if (/^@SISIPAN\b/i.test(ln.trim())) {
+        curEmbed = [ln.trim()];
+        embedGroups.push(curEmbed);
+      } else if (curEmbed) {
+        curEmbed.push(ln);
+      } else {
+        mainLines.push(ln);
+      }
+    });
+
+    let bodyLines = mainLines.slice();
     let intro = '';
     if ((type === 'list' || type === 'blocks') && bodyLines.length && /^pengantar\s*:/i.test(bodyLines[0].trim())) {
       intro = bodyLines[0].trim().replace(/^pengantar\s*:\s*/i, '');
       bodyLines = bodyLines.slice(1);
     }
 
-    const obj = { id: sid, title, type, text: '', intro, items: [], blocks: [] };
+    const obj = {
+      id: sid,
+      title,
+      type,
+      text: '',
+      intro,
+      items: [],
+      blocks: [],
+      tableData: null,
+      layout: 'vertical',
+      diagramItems: [],
+      diagramMeta: { rightBoxText: '', bottomCaption: '', caption: '', captionPos: 'bottom' },
+      embeds: parseEmbedChunksFromLines(embedGroups)
+    };
+
     if (type === 'paragraphs') {
       obj.text = bodyLines.join('\n').trim();
     } else if (type === 'list') {
       obj.items = parseMultilineListFromCell(bodyLines.join('\n'));
     } else if (type === 'blocks') {
       obj.blocks = parseBlocksFromExcelCell(bodyLines.join('\n'));
+    } else if (type === 'table') {
+      obj.tableData = parseTableBlockFromExcelLines(bodyLines);
+    } else if (type === 'diagram') {
+      const dObj = parseDiagramBlockFromExcelLines(bodyLines, 'vertical');
+      obj.intro = dObj.intro;
+      obj.layout = dObj.layout;
+      obj.diagramItems = dObj.items;
+      obj.diagramMeta = dObj.diagramMeta;
     }
     out.push(obj);
   });
@@ -3630,7 +3928,7 @@ function parseExtraBabsFromExcelCell(cellText) {
     }
     const subs = parseCustomSectionsFromExcelCell(rest.join('\n'), `eb${bi + 1}_s`);
     if (babTitle || subs.length) {
-      out.push({ id: `bab_extra_${bi + 1}`, title: babTitle.toUpperCase(), subs });
+      out.push({ id: `bab_extra_${bi + 1}`, title: babTitle, subs });
     }
   });
   return out;
@@ -3658,6 +3956,31 @@ function parseBabOrdersFromExcelCell(cellText) {
   return out;
 }
 
+function serializeBabTitlesForExcel(babTitles = {}, waktuTitle = '') {
+  const lines = [];
+  ['1', '2', '3', '4'].forEach(k => {
+    const t = String(babTitles[k] || DEFAULT_BAB_TITLES[k] || '').trim();
+    if (t) lines.push(`BAB${k}: ${t}`);
+  });
+  if (waktuTitle && waktuTitle !== 'Waktu dan Tempat Pelaksanaan') {
+    lines.push(`WAKTU: ${waktuTitle}`);
+  }
+  return lines.join('\n');
+}
+
+function parseBabTitlesFromExcelCell(cellText) {
+  const babTitles = {};
+  let waktuTitle = '';
+  String(cellText || '').split(/\r?\n/).forEach(ln => {
+    const t = ln.trim();
+    const mBab = t.match(/^BAB\s*([1-4])\s*:\s*(.+)$/i);
+    if (mBab) { babTitles[mBab[1]] = mBab[2].trim(); return; }
+    const mWaktu = t.match(/^WAKTU\s*:\s*(.+)$/i);
+    if (mWaktu) waktuTitle = mWaktu[1].trim();
+  });
+  return { babTitles, waktuTitle };
+}
+
 async function downloadReportExcelTemplate() {
   if (!window.ExcelJS) return showToast('Library Excel belum termuat. Refresh halaman.', 'error');
 
@@ -3680,8 +4003,8 @@ async function downloadReportExcelTemplate() {
     { header: 'Manfaat Kegiatan (1 poin/baris)', width: 38 },
     { header: 'Pengantar Sasaran (Opsional)', width: 28 },
     { header: 'Sasaran Kegiatan (1 poin/baris)', width: 36 },
-    { header: 'Tata Letak Diagram (vertical/zigzag)', width: 22 },
-    { header: 'Diagram Alur (Judul | Deskripsi per baris)', width: 42 },
+    { header: 'Tata Letak Diagram (vertical/zigzag/grouped_branch)', width: 26 },
+    { header: 'Diagram Alur (Judul | Deskripsi per baris)', width: 46 },
     { header: 'Pengantar Kegiatan (Opsional)', width: 28 },
     { header: 'Kegiatan Dilaksanakan (Judul | Poin1 ; Poin2)', width: 44 },
     { header: 'Pengantar Konseptual (Opsional)', width: 28 },
@@ -3690,17 +4013,18 @@ async function downloadReportExcelTemplate() {
     { header: 'Kesimpulan', width: 42 },
     { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
     { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 },
-    { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
-    { header: 'Bagian Tambahan BAB II (Opsional)', width: 44 },
-    { header: 'Bagian Tambahan BAB III (Opsional)', width: 44 },
-    { header: 'Bagian Tambahan BAB IV (Opsional)', width: 44 },
-    { header: 'BAB Tambahan (Setelah BAB IV, Opsional)', width: 46 },
-    { header: 'Urutan Bagian BAB I-IV (Opsional)', width: 38 }
+    { header: 'Bagian Kustom / Tambahan BAB I (Opsional)', width: 48 },
+    { header: 'Bagian Kustom / Tambahan BAB II (Opsional)', width: 48 },
+    { header: 'Bagian Kustom / Tambahan BAB III (Opsional)', width: 48 },
+    { header: 'Bagian Kustom / Tambahan BAB IV (Opsional)', width: 48 },
+    { header: 'BAB Tambahan (Setelah BAB IV, Opsional)', width: 48 },
+    { header: 'Urutan Bagian BAB I-IV (Opsional)', width: 38 },
+    { header: 'Judul BAB I-IV & Waktu (Opsional)', width: 38 }
   ];
   ws.columns = cols;
 
   const head = ws.getRow(1);
-  head.height = 30;
+  head.height = 32;
   head.eachCell(c => {
     c.font = { bold: true, size: 10 };
     c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -3709,36 +4033,37 @@ async function downloadReportExcelTemplate() {
   });
 
   const sampleRow = [
-    'Contoh: Pendataan dan Inventarisasi Aset Bulan Juli',
-    '2026-07-15',
-    '2026-07-16',
+    'Contoh: Pendataan dan Inventarisasi BMN Semester II',
+    '2026-12-10',
+    '2026-12-11',
     'Kantor Pusat Universitas Negeri Manado',
     '',
-    'Paragraf pertama latar belakang kegiatan.\n\nParagraf kedua latar belakang kegiatan (gunakan Alt+Enter untuk paragraf baru).',
+    'Pelaksanaan inventarisasi **Barang Milik Negara (BMN)** dilakukan untuk memastikan tertib administrasi dan *tertib fisik* di lingkungan unit kerja.\n\nData hasil pendataan disusun sebagai bahan rekonsiliasi internal pada aplikasi SAKTI dan SIMAN.',
     'Pelaksanaan kegiatan ini didasarkan pada :',
-    'Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.\nSurat Keputusan Rektor Universitas Negeri Manado.',
+    'Undang-Undang Nomor 1 Tahun 2004 tentang Perbendaharaan Negara.\nSurat Keputusan Rektor Universitas Negeri Manado tentang Tim Pengelola BMN.',
     'Pelaksanaan kegiatan ini bertujuan untuk :',
-    'Memastikan ketertiban administrasi pengelolaan aset.\nMenyusun dokumentasi hasil kegiatan secara akurat.',
+    'Memastikan kesesuaian catatan pembukuan dengan keberadaan fisik barang.\nMenyusun berita acara hasil pemeriksaan secara akuntabel.',
     'Kegiatan ini memberikan manfaat sebagai berikut :',
-    'Tersedianya data aset yang valid dan mutakhir.\nMempermudah proses pelaporan semesteran.',
+    'Tersedianya data aset yang valid dan mutakhir.\nMempermudah penyusunan laporan BMN semesteran.',
     'Sasaran kegiatan ini meliputi :',
-    'Seluruh unit pengelola barang di lingkungan universitas.\nOperator aplikasi terkait.',
-    'vertical',
-    'TAHAP PERSIAPAN | Koordinasi tim dan penyiapan berkas kerja\nTAHAP PELAKSANAAN | Pemeriksaan fisik dan pencocokan data\nTAHAP PELAPORAN | Penyusunan dan verifikasi berita acara',
+    'Seluruh ruangan dan gudang di lingkungan unit kerja.\nOperator BMN dan pengelola barang persediaan.',
+    'grouped_branch',
+    'Pengantar: Alur pelaksanaan kegiatan digambarkan sebagai berikut:\nJudul Diagram: Gambar 2.1 Bagan Alur Kegiatan | bawah\nTujuan Kanan: Biro Umum & Keuangan\nKeterangan Bawah: Tahapan pendataan BMN di Subbagian Perlengkapan\nSurvei Lapangan\nSeleksi & Pencocokan Data\nPengelompokan Aset\nPelabelan & Dokumentasi\nEntry Data SAKTI\nPenyerahan Berita Acara',
     'Adapun rangkaian kegiatan yang dilaksanakan meliputi :',
-    'Persiapan Administrasi | Menyusun jadwal kerja ; Menyiapkan daftar inventaris\nVerifikasi Lapangan | Mencocokkan kondisi fisik aset ; Mendokumentasikan barang',
+    'Persiapan Administrasi | Menyusun jadwal kerja ; Menyiapkan **Daftar Barang Ruangan (DBR)**\nVerifikasi Lapangan | Mencocokkan kondisi fisik aset ; Mendokumentasikan barang *rusak berat*',
     'Landasan konseptual pelaksanaan kegiatan ini mencakup :',
-    'Tertib Administrasi | Setiap pencatatan harus didukung dokumen sah\nTertib Fisik | Keberadaan barang dipastikan sesuai lokasi',
-    'Rekapitulasi Data | Seluruh 54 unit aset telah diverifikasi ; Berita acara ditandatangani\nTindak Lanjut | Data diperbarui pada sistem pencatatan',
+    'Tertib Administrasi | Setiap pencatatan harus didukung dokumen sumber yang sah\nTertib Fisik | Keberadaan dan kondisi barang dipastikan sesuai lokasi tercatat',
+    'Rekapitulasi Data | Seluruh aset tercatat telah diverifikasi ; Berita acara ditandatangani\nTindak Lanjut | Pemutakhiran data dilakukan pada sistem pencatatan',
     'Kegiatan telah terlaksana dengan lancar dan seluruh target pendataan berhasil dicapai tepat waktu.',
     'Rekomendasi kebijakan yang disarankan adalah :',
-    'Melaksanakan pemutakhiran data secara berkala setiap bulan.\nMeningkatkan koordinasi antar pengelola unit.',
-    '## Ruang Lingkup | paragraf | id:cs1_1\nKegiatan mencakup seluruh unit kerja pada semester berjalan.',
+    'Melaksanakan pemutakhiran DBR secara berkala setiap semester.\nMeningkatkan koordinasi antar pengelola barang unit.',
+    '## Ruang Lingkup | paragraf | id:cs1_1\nKegiatan mencakup seluruh aset tetap pada semester berjalan.\n@SISIPAN | tabel | setelah_1 | Tabel 1.1 Ringkasan Target Pendataan | atas\nLebar Kolom: fit | standar | standar\nNo | Kategori Aset | Keterangan\n1 | **Peralatan dan Mesin** | Komputer, printer, dan *perangkat jaringan*\n2 | **Meubelair** | Meja kerja, kursi, dan lemari arsip',
+    '',
+    '## Rekapitulasi Hasil Pemeriksaan | tabel | id:cs3_1\nPengantar: Ringkasan hasil pemeriksaan fisik disajikan pada tabel berikut:\nJudul Tabel: Tabel 3.1 Rekapitulasi Kondisi BMN | atas\nLebar Kolom: fit | standar | fit | standar\nNo | Jenis Barang | Jumlah | Kondisi\n1 | Laptop Dinas | 12 Unit | Baik\n2 | Printer Laser | 4 Unit | 3 Baik [br] 1 Rusak Ringan',
     '',
     '',
-    '',
-    '',
-    'BAB1: latar, cs1_1, dasar, tujuan, manfaat\nBAB2: sasaran, waktu, diagram\nBAB3: kegiatan, konseptual, hasil\nBAB4: kesimpulan, rekomendasi'
+    'BAB1: latar, cs1_1, dasar, tujuan, manfaat\nBAB2: sasaran, waktu, diagram\nBAB3: kegiatan, konseptual, hasil, cs3_1\nBAB4: kesimpulan, rekomendasi',
+    'BAB1: PENDAHULUAN\nBAB2: PELAKSANAAN KEGIATAN\nBAB3: HASIL PELAKSANAAN KEGIATAN\nBAB4: PENUTUP\nWAKTU: Waktu dan Tempat Pelaksanaan'
   ];
   const r2 = ws.addRow(sampleRow);
   r2.eachCell(c => {
@@ -3749,20 +4074,20 @@ async function downloadReportExcelTemplate() {
 
   // Sheet 2: Petunjuk Pengisian
   const wsHelp = wb.addWorksheet('Petunjuk_Pengisian');
-  wsHelp.columns = [{ header: 'Aturan Pengisian Template Import Laporan Kegiatan', width: 92 }];
+  wsHelp.columns = [{ header: 'Aturan Pengisian Template Import Laporan Kegiatan (Versi Terbaru)', width: 102 }];
   wsHelp.getRow(1).font = { bold: true, size: 11 };
   [
     '1. Isi data laporan pada sheet "Data_Laporan". Satu baris mewakili 1 laporan kegiatan utuh (bisa isi 1 atau banyak baris sekaligus).',
     '2. Hapus baris contoh (baris ke-2) sebelum mengunggah, atau timpa langsung dengan data kegiatan Anda.',
-    '3. Kolom bertanda (*) wajib diisi agar laporan siap dicetak (Judul Laporan, Tanggal Mulai, Lokasi/Tempat).',
-    '4. Format tanggal disarankan YYYY-MM-DD (misal: 2026-07-15) atau tanggal Excel biasa.',
-    '5. Untuk kolom berpoin (Dasar, Tujuan, Manfaat, Sasaran, Rekomendasi), pisahkan antar poin menggunakan baris baru (Alt + Enter).',
-    '6. Untuk kolom Diagram Alur, tulis tiap tahap pada baris baru dengan format: JUDUL TAHAP | Deskripsi singkat tahap.',
-    '7. Untuk kolom Bab III (Kegiatan Dilaksanakan, Konseptual, Hasil Kegiatan), tulis 1 sub-bagian per baris dengan format: Judul Sub-Bagian | Rincian 1 ; Rincian 2',
-    '8. Data SK, PPK, Bendahara, Nominal Default, dan Daftar Peserta tidak perlu diisi di Excel ini karena otomatis diambil dari Kelompok Aktif.',
-    '9. Untuk menambah Bagian/Poin di BAB I–IV, isi kolom "Bagian Tambahan BAB I–IV" dengan format baris 1: ## Judul Bagian | paragraf (atau poin / subbagian) | id:cs1_1 lalu isi di baris berikutnya. Pisahkan jika lebih dari 1 bagian dengan baris ===',
-    '10. Untuk menambah BAB baru setelah BAB IV, awali dengan # BAB: JUDUL BAB lalu bagian di bawahnya memakai format ## Judul Bagian | tipe. Pisahkan antar BAB tambahan dengan baris ###',
-    '11. Untuk mengatur urutan bagian dalam BAB I–IV, isi kolom "Urutan Bagian BAB I-IV" misal: BAB1: latar, cs1_1, dasar, tujuan, manfaat'
+    '3. Kolom bertanda (*) wajib diisi agar laporan siap dicetak: Judul Laporan, Tanggal Mulai, dan Lokasi/Tempat.',
+    '4. BOLD & ITALIC: Anda bisa menebalkan teks dengan **teks tebal**, memiringkan dengan *teks miring*, atau keduanya ***tebal miring*** di kolom mana pun.',
+    '5. FORMAT TANGGAL: Disarankan YYYY-MM-DD (misal: 2026-12-10) atau format tanggal Excel biasa.',
+    '6. DIAGRAM ALUR (Kolom 15–16): Tata letak dapat diisi "vertical", "zigzag", atau "grouped_branch" (model bagan bingkai putus-putus + kotak tujuan kanan + keterangan bawah). Di kolom Diagram Alur Anda dapat menambahkan baris opsional: Pengantar: ..., Judul Diagram: Judul | atas/bawah, Tujuan Kanan: ..., Keterangan Bawah: ... lalu isi tiap tahap per baris (Judul | Deskripsi).',
+    '7. BAGIAN KUSTOM / TAMBAHAN BAB I–IV (Kolom 25–28): Format baris 1 adalah "## Judul Bagian | tipe | id:kode". Tipe yang didukung: paragraf, poin, subbagian, tabel, diagram. Pisahkan jika lebih dari 1 bagian dengan baris ===. Anda juga dapat mengubah judul/format bagian standar dengan memakai ID standarnya (latar, dasar, tujuan, manfaat, sasaran, diagram, kegiatan, konseptual, hasil, kesimpulan, rekomendasi).',
+    '8. FORMAT TABEL (di kolom Bagian Kustom / BAB Tambahan): Gunakan baris opsional "Pengantar: ...", "Judul Tabel: Tabel 1.1 ... | atas/bawah", "Lebar Kolom: fit | standar | standar" (fit = sesuai isi teks, standar = dibagi rata), lalu baris header dan baris data dipisah tanda | (gunakan [br] untuk baris baru di dalam 1 sel).',
+    '9. SISIPAN TABEL / DIAGRAM DI POSISI TERTENTU: Di bawah isi bagian mana pun, tambahkan baris "@SISIPAN | tabel/diagram | awal/setelah_1/setelah_2/akhir | Judul (opsional) | atas/bawah" lalu isi tabel/diagram di bawahnya. (Untuk sisipan gambar, unggah langsung melalui tombol Edit setelah impor.)',
+    '10. UBAH NAMA BAB I–IV & WAKTU (Kolom 31): Tulis per baris misal: BAB1: PENDAHULUAN, BAB2: PELAKSANAAN, WAKTU: Jadwal & Lokasi.',
+    '11. BAB TAMBAHAN SETELAH BAB IV (Kolom 29): Awali dengan "# BAB: JUDUL BAB", lalu bagian di bawahnya memakai format "## Judul Bagian | tipe". Pisahkan antar BAB tambahan dengan baris ###.'
   ].forEach(txt => {
     const r = wsHelp.addRow([txt]);
     r.getCell(1).alignment = { wrapText: true };
@@ -3773,7 +4098,7 @@ async function downloadReportExcelTemplate() {
     new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
     'Template_Import_Laporan_Kegiatan.xlsx'
   );
-  showToast('Template Excel Laporan Kegiatan berhasil diunduh.', 'success');
+  showToast('Template Excel Laporan Kegiatan terbaru berhasil diunduh.', 'success');
 }
 
 async function handleExcelAutoImport(file) {
@@ -3828,12 +4153,13 @@ async function handleExcelAutoImport(file) {
       if (/kesimpulan/.test(h)) return 'kesimpulan';
       if (/pengantar\s*rekomendasi/.test(h)) return 'rekomendasiIntro';
       if (/rekomendasi/.test(h)) return 'rekomendasiKebijakan';
-       if (/bagian\s*tambahan\s*bab\s*(i\b|1\b)/i.test(h)) return 'customBab1';
-    if (/bagian\s*tambahan\s*bab\s*(ii\b|2\b)/i.test(h)) return 'customBab2';
-    if (/bagian\s*tambahan\s*bab\s*(iii\b|3\b)/i.test(h)) return 'customBab3';
-    if (/bagian\s*tambahan\s*bab\s*(iv\b|4\b)/i.test(h)) return 'customBab4';
-    if (/bab\s*tambahan/i.test(h)) return 'extraBabs';
-    if (/urutan\s*bagian/i.test(h)) return 'babSectionOrders';
+      if (/bagian.*bab\s*(iv|4)\b/i.test(h)) return 'customBab4';
+      if (/bagian.*bab\s*(iii|3)\b/i.test(h)) return 'customBab3';
+      if (/bagian.*bab\s*(ii|2)\b/i.test(h)) return 'customBab2';
+      if (/bagian.*bab\s*(i|1)\b/i.test(h)) return 'customBab1';
+      if (/bab\s*tambahan/i.test(h)) return 'extraBabs';
+      if (/urutan\s*bagian/i.test(h)) return 'babSectionOrders';
+      if (/judul\s*bab/i.test(h)) return 'babTitles';
       return '';
     };
 
@@ -3885,10 +4211,11 @@ async function handleExcelAutoImport(file) {
         ? [{ subKegiatan, tanggalMulai: tglMulai, tanggalSelesai: tglSelesai, tempat }]
         : [];
 
-      const rawLayout = getCellText(row, 'diagramLayout').toLowerCase();
-      const diagramLayout = rawLayout === 'zigzag' ? 'zigzag' : 'vertical';
+      const colLayout = normalizeDiagramLayoutExcel(getCellText(row, 'diagramLayout'));
+      const diagParsed = parseDiagramFromExcelCell(getCellText(row, 'diagramAlur'), colLayout);
+      const titlesParsed = parseBabTitlesFromExcelCell(getCellText(row, 'babTitles'));
 
-      parsedReports.push({
+      const repObj = {
         groupId: activeGroup.id,
         unitKerja: cleanUnit,
         nomorSk: activeGroup.nomorSk || '',
@@ -3901,9 +4228,17 @@ async function handleExcelAutoImport(file) {
         namaBendahara: activeGroup.namaBendahara || '',
         nipBendahara: activeGroup.nipBendahara || '',
         peserta: (activeGroup.peserta || []).map(p => ({ ...p })),
+        daftarBayarList: [{
+          id: 'DB-1',
+          nama: 'Daftar Bayar 1',
+          judulOverride: '',
+          peserta: (activeGroup.peserta || []).map(p => ({ ...p, jumlahKegiatan: 1 }))
+        }],
         sharedUnits: activeGroup.sharedUnits || [],
         sharedUsers: activeGroup.sharedUsers || [],
         judulLaporan: judulLaporan || `Laporan ${parsedReports.length + 1}`,
+        waktuTitle: titlesParsed.waktuTitle || 'Waktu dan Tempat Pelaksanaan',
+        babTitles: titlesParsed.babTitles,
         latarBelakang,
         dasarIntro: getCellText(row, 'dasarIntro'),
         dasarKegiatan: parseMultilineListFromCell(getCellText(row, 'dasarKegiatan')),
@@ -3914,8 +4249,10 @@ async function handleExcelAutoImport(file) {
         sasaranIntro: getCellText(row, 'sasaranIntro'),
         sasaranKegiatan: parseMultilineListFromCell(getCellText(row, 'sasaranKegiatan')),
         waktuTempat,
-        diagramLayout,
-        diagramAlur: parseDiagramFromExcelCell(getCellText(row, 'diagramAlur')),
+        diagramIntro: diagParsed.intro,
+        diagramLayout: diagParsed.layout,
+        diagramAlur: diagParsed.items,
+        diagramMeta: diagParsed.diagramMeta,
         kegiatanIntro: getCellText(row, 'kegiatanIntro'),
         kegiatanDilaksanakan: parseBlocksFromExcelCell(getCellText(row, 'kegiatanDilaksanakan')),
         konseptualIntro: getCellText(row, 'konseptualIntro'),
@@ -3924,16 +4261,19 @@ async function handleExcelAutoImport(file) {
         kesimpulan: getCellText(row, 'kesimpulan'),
         rekomendasiIntro: getCellText(row, 'rekomendasiIntro'),
         rekomendasiKebijakan: parseMultilineListFromCell(getCellText(row, 'rekomendasiKebijakan')),
-         customSections: {
-        '1': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab1'), 'cs1'),
-        '2': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab2'), 'cs2'),
-        '3': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab3'), 'cs3'),
-        '4': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab4'), 'cs4')
-      },
-      extraBabs: parseExtraBabsFromExcelCell(getCellText(row, 'extraBabs')),
-      babSectionOrders: parseBabOrdersFromExcelCell(getCellText(row, 'babSectionOrders')),
+        customSections: {
+          '1': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab1'), 'cs1'),
+          '2': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab2'), 'cs2'),
+          '3': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab3'), 'cs3'),
+          '4': parseCustomSectionsFromExcelCell(getCellText(row, 'customBab4'), 'cs4')
+        },
+        extraBabs: parseExtraBabsFromExcelCell(getCellText(row, 'extraBabs')),
+        babSectionOrders: parseBabOrdersFromExcelCell(getCellText(row, 'babSectionOrders')),
         lampiranFiles: []
-      });
+      };
+
+      repObj.unifiedBabs = convertLegacyReportToUnifiedBabs(repObj);
+      parsedReports.push(repObj);
     }
 
     if (!parsedReports.length) {
@@ -3976,10 +4316,19 @@ function renderExcelImportPreview() {
         ? `${formatTanggalIndo(wt.tanggalMulai, false)} s.d. ${formatTanggalIndo(wt.tanggalSelesai, false)}`
         : formatTanggalIndo(wt.tanggalMulai, false))
       : '<span class="req">Tanggal belum diisi</span>';
+
+    const allSubs = [
+      ...((r.unifiedBabs || []).flatMap(b => b.subs || [])),
+      ...((r.extraBabs || []).flatMap(b => b.subs || []))
+    ];
+    const tblCount = allSubs.filter(s => s.type === 'table').length + allSubs.reduce((a, s) => a + (s.embeds || []).filter(e => e.kind === 'table').length, 0);
+    const diagCount = allSubs.filter(s => s.type === 'diagram' && (s.diagramItems || []).length > 0).length + allSubs.reduce((a, s) => a + (s.embeds || []).filter(e => e.kind === 'diagram').length, 0);
+    const extraBabCount = (r.extraBabs || []).length;
+
     return `
       <tr>
         <td class="center">${i + 1}</td>
-        <td><b>${escapeHtml(r.judulLaporan)}</b></td>
+        <td><b>${escapeHtml(stripFormatMarkers(r.judulLaporan))}</b></td>
         <td>
           <div>${tgl}</div>
           <small class="muted">${escapeHtml(wt.tempat || '-')}</small>
@@ -3988,10 +4337,11 @@ function renderExcelImportPreview() {
           <small>
             Dasar: <b>${r.dasarKegiatan.length}</b> |
             Tujuan: <b>${r.tujuanKegiatan.length}</b> |
-            Alur: <b>${r.diagramAlur.length}</b> |
+            Diagram: <b>${diagCount}</b> |
+            Tabel: <b>${tblCount}</b> |
             Keg: <b>${r.kegiatanDilaksanakan.length}</b> |
-            Konsep: <b>${r.konseptual.length}</b> |
             Hasil: <b>${r.hasilKegiatan.length}</b>
+            ${extraBabCount ? ` | BAB+: <b>${extraBabCount}</b>` : ''}
           </small>
         </td>
       </tr>
@@ -4695,15 +5045,17 @@ function renderDaftarLaporanGroups() {
   groups.forEach((g, idx) => {
     const unitInfo = (STATE.user && STATE.user.role === 'admin' && g.unitKerja)
       ? `<div><b>Unit Kerja:</b> ${escapeHtml(g.unitKerja)}</div>` : '';
-    const lockBadge = g.groupLocked ? `<span class="badge badge-warn">🔒 Dikunci</span>` : '';
-    const card = document.createElement('div');
-    card.className = 'report-group-card' + (g.groupLocked ? ' group-card-locked' : '');
-    card.innerHTML = `
-      <div class="group-card-top">
-        <span class="badge badge-blue">#${idx + 1} • ${g.reports.length} Kegiatan</span>
-        <span class="badge badge-green">${g.pesertaUnik} Peserta</span>
-        ${lockBadge}
-      </div>
+    const isOrphanGroup = !g.key.startsWith('GRP:');
+  const lockBadge = g.groupLocked ? `<span class="badge badge-warn">🔒 Dikunci</span>` : '';
+  const orphanBadge = isOrphanGroup ? `<span class="badge badge-red">Kelompok Terhapus</span>` : '';
+  const card = document.createElement('div');
+  card.className = 'report-group-card' + (g.groupLocked ? ' group-card-locked' : '');
+  card.innerHTML = `
+    <div class="group-card-top">
+      <span class="badge badge-blue">#${idx + 1} • ${g.reports.length} Kegiatan</span>
+      <span class="badge badge-green">${g.pesertaUnik} Peserta</span>
+      ${lockBadge}${orphanBadge}
+    </div>
       <h4>${escapeHtml(g.judulSk || '(Tanpa Judul SK)')}</h4>
       <div class="group-card-meta">
         <div><b>No. SK:</b> ${escapeHtml(g.nomorSk || '-')}</div>
@@ -4772,6 +5124,14 @@ function renderDaftarLaporanGroups() {
 
       act.append(bXls, bPdf);
     }
+     if (isOrphanGroup && g.reports.some(r => r.canEdit !== false)) {
+    const bClean = document.createElement('button');
+    bClean.type = 'button';
+    bClean.className = 'btn btn-del btn-xs';
+    bClean.textContent = '🗑️ Hapus';
+    bClean.onclick = () => window.deleteOrphanGroupReports(g.key);
+    act.appendChild(bClean);
+  }
 
     grid.appendChild(card);
   });
@@ -8152,7 +8512,7 @@ function updateBackupSelectionUI() {
 }
 
 async function exportReportsBackupExcel(reportIds, fileLabel = '') {
-   if (!STATE.user || STATE.user.role !== 'admin') return;
+  if (!STATE.user || STATE.user.role !== 'admin') return;
   if (!window.ExcelJS) return showToast('Library Excel belum termuat.', 'error');
   if (!Array.isArray(reportIds) || !reportIds.length) {
     return showToast('Centang minimal 1 kegiatan terlebih dahulu.', 'warn');
@@ -8167,7 +8527,7 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
     }));
     if (!fullReports.length) return showToast('Data kegiatan tidak ditemukan.', 'warn');
 
-    setLoading(true, 'Menyusun file Excel sesuai template upload...', 75);
+    setLoading(true, 'Menyusun file Excel sesuai template upload terbaru...', 75);
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Data_Laporan');
     const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
@@ -8187,8 +8547,8 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
       { header: 'Manfaat Kegiatan (1 poin/baris)', width: 38 },
       { header: 'Pengantar Sasaran (Opsional)', width: 28 },
       { header: 'Sasaran Kegiatan (1 poin/baris)', width: 36 },
-      { header: 'Tata Letak Diagram (vertical/zigzag)', width: 22 },
-      { header: 'Diagram Alur (Judul | Deskripsi per baris)', width: 42 },
+      { header: 'Tata Letak Diagram (vertical/zigzag/grouped_branch)', width: 26 },
+      { header: 'Diagram Alur (Judul | Deskripsi per baris)', width: 46 },
       { header: 'Pengantar Kegiatan (Opsional)', width: 28 },
       { header: 'Kegiatan Dilaksanakan (Judul | Poin1 ; Poin2)', width: 44 },
       { header: 'Pengantar Konseptual (Opsional)', width: 28 },
@@ -8197,16 +8557,17 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
       { header: 'Kesimpulan', width: 42 },
       { header: 'Pengantar Rekomendasi (Opsional)', width: 28 },
       { header: 'Rekomendasi Kebijakan (1 poin/baris)', width: 40 },
-      { header: 'Bagian Tambahan BAB I (Opsional)', width: 44 },
-    { header: 'Bagian Tambahan BAB II (Opsional)', width: 44 },
-    { header: 'Bagian Tambahan BAB III (Opsional)', width: 44 },
-    { header: 'Bagian Tambahan BAB IV (Opsional)', width: 44 },
-    { header: 'BAB Tambahan (Setelah BAB IV, Opsional)', width: 46 },
-    { header: 'Urutan Bagian BAB I-IV (Opsional)', width: 38 }
+      { header: 'Bagian Kustom / Tambahan BAB I (Opsional)', width: 48 },
+      { header: 'Bagian Kustom / Tambahan BAB II (Opsional)', width: 48 },
+      { header: 'Bagian Kustom / Tambahan BAB III (Opsional)', width: 48 },
+      { header: 'Bagian Kustom / Tambahan BAB IV (Opsional)', width: 48 },
+      { header: 'BAB Tambahan (Setelah BAB IV, Opsional)', width: 48 },
+      { header: 'Urutan Bagian BAB I-IV (Opsional)', width: 38 },
+      { header: 'Judul BAB I-IV & Waktu (Opsional)', width: 38 }
     ];
 
     const head = ws.getRow(1);
-    head.height = 30;
+    head.height = 32;
     head.eachCell(c => {
       c.font = { bold: true, size: 10 };
       c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
@@ -8219,12 +8580,49 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
       return subs.length ? `${b.judul || ''} | ${subs.join(' ; ')}` : (b.judul || '');
     }).filter(Boolean).join('\n');
 
-    const formatDiag = (items) => (items || []).map(d =>
-      d.deskripsi ? `${d.judul || ''} | ${d.deskripsi}` : (d.judul || '')
-    ).filter(Boolean).join('\n');
+    const stdDefMap = {};
+    Object.keys(DEFAULT_BAB_SECTIONS_DEF).forEach(bk => {
+      (DEFAULT_BAB_SECTIONS_DEF[bk] || []).forEach(d => { stdDefMap[d.id] = d; });
+    });
 
     fullReports.forEach(r => {
       const wt0 = (r.waktuTempat && r.waktuTempat[0]) || {};
+      const babs = (Array.isArray(r.unifiedBabs) && r.unifiedBabs.length)
+        ? r.unifiedBabs
+        : convertLegacyReportToUnifiedBabs(r);
+
+      const babTitlesMap = {};
+      const customPerBab = { '1': [], '2': [], '3': [], '4': [] };
+      const ordersMap = {};
+
+      ['1', '2', '3', '4'].forEach((bk, bi) => {
+        const bObj = babs.find(x => String(x.id) === bk) || babs[bi] || { title: DEFAULT_BAB_TITLES[bk], subs: [] };
+        babTitlesMap[bk] = bObj.title || DEFAULT_BAB_TITLES[bk];
+        const subs = bObj.subs || [];
+        ordersMap[bk] = subs.map(s => s.id).filter(Boolean);
+
+        subs.forEach(s => {
+          if (!s || s.id === 'waktu' || s.type === 'waktu') return;
+          const def = stdDefMap[s.id];
+          if (!def) {
+            customPerBab[bk].push(s);
+          } else {
+            const titleChanged = String(s.title || '').trim() !== def.title;
+            const typeChanged = s.type !== def.type;
+            const hasEmbeds = Array.isArray(s.embeds) && s.embeds.some(e => e && e.kind !== 'image');
+            if (titleChanged || typeChanged || hasEmbeds) {
+              customPerBab[bk].push(s);
+            }
+          }
+        });
+      });
+
+      const sDiagram = (babs.find(x => String(x.id) === '2')?.subs || []).find(s => s.id === 'diagram');
+      const diagLayoutVal = (sDiagram && sDiagram.type === 'diagram') ? (sDiagram.layout || 'vertical') : (r.diagramLayout || 'vertical');
+      const diagCellStr = (sDiagram && sDiagram.type === 'diagram')
+        ? serializeDiagramBlockForExcel(sDiagram.intro || '', diagLayoutVal, sDiagram.diagramItems || [], sDiagram.diagramMeta || {}, false)
+        : serializeDiagramBlockForExcel(r.diagramIntro || '', diagLayoutVal, r.diagramAlur || [], r.diagramMeta || {}, false);
+
       const row = ws.addRow([
         r.judulLaporan || '',
         normalizeIsoDate(wt0.tanggalMulai) || '',
@@ -8240,8 +8638,8 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
         (r.manfaatKegiatan || []).join('\n'),
         r.sasaranIntro || '',
         (r.sasaranKegiatan || []).join('\n'),
-        r.diagramLayout || 'vertical',
-        formatDiag(r.diagramAlur),
+        diagLayoutVal,
+        diagCellStr,
         r.kegiatanIntro || '',
         formatBlocks(r.kegiatanDilaksanakan),
         r.konseptualIntro || '',
@@ -8250,12 +8648,13 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
         r.kesimpulan || '',
         r.rekomendasiIntro || '',
         (r.rekomendasiKebijakan || []).join('\n'),
-        serializeCustomSectionsForExcel(r.customSections && r.customSections['1']),
-      serializeCustomSectionsForExcel(r.customSections && r.customSections['2']),
-      serializeCustomSectionsForExcel(r.customSections && r.customSections['3']),
-      serializeCustomSectionsForExcel(r.customSections && r.customSections['4']),
-      serializeExtraBabsForExcel(r.extraBabs),
-      serializeBabOrdersForExcel(r.babSectionOrders)
+        serializeCustomSectionsForExcel(customPerBab['1']),
+        serializeCustomSectionsForExcel(customPerBab['2']),
+        serializeCustomSectionsForExcel(customPerBab['3']),
+        serializeCustomSectionsForExcel(customPerBab['4']),
+        serializeExtraBabsForExcel(r.extraBabs),
+        serializeBabOrdersForExcel(ordersMap),
+        serializeBabTitlesForExcel(babTitlesMap, r.waktuTitle || '')
       ]);
       row.eachCell(c => {
         c.alignment = { vertical: 'top', wrapText: true };
@@ -8271,14 +8670,13 @@ async function exportReportsBackupExcel(reportIds, fileLabel = '') {
       new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
       `Backup_Kegiatan${tag}_${stamp}.xlsx`
     );
-    showToast(`Backup berhasil diunduh (${fullReports.length} kegiatan) dalam format Template Upload Excel.`, 'success');
+    showToast(`Backup berhasil diunduh (${fullReports.length} kegiatan) dalam format Template Upload Excel terbaru.`, 'success');
   } catch (err) {
     showToast('Gagal membuat backup Excel: ' + err.message, 'error');
   } finally {
     setLoading(false);
   }
 }
-
 // ==================== ADMIN: HAPUS RIWAYAT CETAK & EDIT LAPORAN ====================
 function openClearReportHistoryModal(groupId = '') {
   if (!STATE.user || STATE.user.role !== 'admin') return;
