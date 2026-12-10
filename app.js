@@ -2067,7 +2067,15 @@ function appendBlockRowToEl(box, item = {}) {
   renum();
 }
 
-// ===== BUILDER TABEL INTERAKTIF (LEBAR KOLOM STANDAR / SESUAI ISI TEKS) =====
+// ===== BUILDER TABEL INTERAKTIF (LEBAR & PERATAAN ISI TIAP KOLOM) =====
+function normalizeColAlignVal(val) {
+  const v = String(val || '').toLowerCase();
+  if (v === 'center' || v === 'mid' || v === 'middle') return 'center';
+  if (v === 'right') return 'right';
+  if (v === 'justify' || v === 'justified') return 'justify';
+  return 'left';
+}
+
 function initTableEditorInSection(wrap, tblData = {}) {
   const thead = wrap.querySelector('.cs-tbl-thead');
   const tbody = wrap.querySelector('.cs-tbl-tbody');
@@ -2080,6 +2088,9 @@ function initTableEditorInSection(wrap, tblData = {}) {
   let colModes = Array.isArray(tblData.colModes) && tblData.colModes.length
     ? tblData.colModes.map(m => (m === 'fit' ? 'fit' : 'standar'))
     : headers.map(() => 'standar');
+  let colAligns = Array.isArray(tblData.colAligns) && tblData.colAligns.length
+    ? tblData.colAligns.map(normalizeColAlignVal)
+    : headers.map(() => 'left');
   let rows = Array.isArray(tblData.rows) && tblData.rows.length
     ? tblData.rows.map(r => (Array.isArray(r) ? r.map(c => String(c ?? '')) : []))
     : [['1', '', ''], ['2', '', '']];
@@ -2089,16 +2100,27 @@ function initTableEditorInSection(wrap, tblData = {}) {
     if (hInputs.length) headers = hInputs.map(i => i.value);
     const mSelects = Array.from(thead.querySelectorAll('.cs-tbl-col-mode'));
     if (mSelects.length) colModes = mSelects.map(s => (s.value === 'fit' ? 'fit' : 'standar'));
+    const aSelects = Array.from(thead.querySelectorAll('.cs-tbl-col-align'));
+    if (aSelects.length) colAligns = aSelects.map(s => normalizeColAlignVal(s.value));
     const bodyTrs = Array.from(tbody.querySelectorAll('tr'));
     if (bodyTrs.length) {
       rows = bodyTrs.map(tr => Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value));
     }
   };
 
+  const applyColumnAlignPreview = (ci, alignVal) => {
+    tbody.querySelectorAll('tr').forEach(tr => {
+      const ta = tr.querySelectorAll('.cs-tbl-c-inp')[ci];
+      if (ta) ta.style.textAlign = alignVal;
+    });
+  };
+
   const renderGrid = () => {
     const numCols = Math.max(1, headers.length);
     while (colModes.length < numCols) colModes.push('standar');
     if (colModes.length > numCols) colModes = colModes.slice(0, numCols);
+    while (colAligns.length < numCols) colAligns.push('left');
+    if (colAligns.length > numCols) colAligns = colAligns.slice(0, numCols);
     rows = rows.map(r => {
       const copy = r.slice(0, numCols);
       while (copy.length < numCols) copy.push('');
@@ -2111,6 +2133,7 @@ function initTableEditorInSection(wrap, tblData = {}) {
     const hTr = document.createElement('tr');
     headers.forEach((h, ci) => {
       const modeVal = colModes[ci] === 'fit' ? 'fit' : 'standar';
+      const alignVal = normalizeColAlignVal(colAligns[ci]);
       const th = document.createElement('th');
       th.innerHTML = `
         <div class="tbl-head-wrap">
@@ -2120,6 +2143,12 @@ function initTableEditorInSection(wrap, tblData = {}) {
         <select class="cs-tbl-col-mode tbl-col-mode-sel" title="Pengaturan lebar kolom ini saat dicetak">
           <option value="standar" ${modeVal === 'standar' ? 'selected' : ''}>Lebar: Standar</option>
           <option value="fit" ${modeVal === 'fit' ? 'selected' : ''}>Lebar: Sesuai Isi Teks</option>
+        </select>
+        <select class="cs-tbl-col-align tbl-col-align-sel" data-ci="${ci}" title="Perataan isi teks kolom ini">
+          <option value="left" ${alignVal === 'left' ? 'selected' : ''}>Isi: Rata Kiri (Left)</option>
+          <option value="center" ${alignVal === 'center' ? 'selected' : ''}>Isi: Rata Tengah (Mid)</option>
+          <option value="right" ${alignVal === 'right' ? 'selected' : ''}>Isi: Rata Kanan (Right)</option>
+          <option value="justify" ${alignVal === 'justify' ? 'selected' : ''}>Isi: Rata Kiri-Kanan (Justify)</option>
         </select>
       `;
       hTr.appendChild(th);
@@ -2134,8 +2163,9 @@ function initTableEditorInSection(wrap, tblData = {}) {
     rows.forEach((r, ri) => {
       const tr = document.createElement('tr');
       r.forEach((cellVal, ci) => {
+        const alignVal = normalizeColAlignVal(colAligns[ci]);
         const td = document.createElement('td');
-        td.innerHTML = `<textarea class="cs-tbl-c-inp" rows="2" placeholder="Isi baris ${ri + 1}, kol ${ci + 1}...">${escapeHtml(cellVal)}</textarea>`;
+        td.innerHTML = `<textarea class="cs-tbl-c-inp" rows="2" style="text-align:${alignVal};" placeholder="Isi baris ${ri + 1}, kol ${ci + 1}...">${escapeHtml(cellVal)}</textarea>`;
         tr.appendChild(td);
       });
       const delTd = document.createElement('td');
@@ -2145,6 +2175,14 @@ function initTableEditorInSection(wrap, tblData = {}) {
       tbody.appendChild(tr);
     });
 
+    thead.querySelectorAll('.cs-tbl-col-align').forEach(sel => {
+      sel.addEventListener('change', () => {
+        const ci = Number(sel.dataset.ci);
+        colAligns[ci] = normalizeColAlignVal(sel.value);
+        applyColumnAlignPreview(ci, colAligns[ci]);
+      });
+    });
+
     thead.querySelectorAll('.cs-tbl-del-col').forEach(btn => {
       btn.onclick = () => {
         syncFromDom();
@@ -2152,6 +2190,7 @@ function initTableEditorInSection(wrap, tblData = {}) {
         const ci = Number(btn.dataset.ci);
         headers.splice(ci, 1);
         colModes.splice(ci, 1);
+        colAligns.splice(ci, 1);
         rows.forEach(r => r.splice(ci, 1));
         renderGrid();
       };
@@ -2170,8 +2209,8 @@ function initTableEditorInSection(wrap, tblData = {}) {
     syncFromDom();
     const targetCols = Math.min(15, Math.max(1, Number(colInp.value || 1)));
     const targetRows = Math.min(100, Math.max(1, Number(rowInp.value || 1)));
-    while (headers.length < targetCols) { headers.push(`Kolom ${headers.length + 1}`); colModes.push('standar'); }
-    if (headers.length > targetCols) { headers = headers.slice(0, targetCols); colModes = colModes.slice(0, targetCols); }
+    while (headers.length < targetCols) { headers.push(`Kolom ${headers.length + 1}`); colModes.push('standar'); colAligns.push('left'); }
+    if (headers.length > targetCols) { headers = headers.slice(0, targetCols); colModes = colModes.slice(0, targetCols); colAligns = colAligns.slice(0, targetCols); }
     while (rows.length < targetRows) rows.push(Array(targetCols).fill(''));
     if (rows.length > targetRows) rows = rows.slice(0, targetRows);
     renderGrid();
@@ -2180,6 +2219,7 @@ function initTableEditorInSection(wrap, tblData = {}) {
     syncFromDom();
     headers.push(`Kolom ${headers.length + 1}`);
     colModes.push('standar');
+    colAligns.push('left');
     rows.forEach(r => r.push(''));
     renderGrid();
   };
@@ -2195,6 +2235,7 @@ function initTableEditorInSection(wrap, tblData = {}) {
 function readTableFromContainer(wrap) {
   const headers = Array.from(wrap.querySelectorAll('.cs-tbl-thead .cs-tbl-h-inp')).map(i => i.value.trim());
   const colModes = Array.from(wrap.querySelectorAll('.cs-tbl-thead .cs-tbl-col-mode')).map(s => (s.value === 'fit' ? 'fit' : 'standar'));
+  const colAligns = Array.from(wrap.querySelectorAll('.cs-tbl-thead .cs-tbl-col-align')).map(s => normalizeColAlignVal(s.value));
   const rows = Array.from(wrap.querySelectorAll('.cs-tbl-tbody tr')).map(tr =>
     Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value.trim())
   ).filter(r => r.some(c => c !== ''));
@@ -2204,8 +2245,550 @@ function readTableFromContainer(wrap) {
     captionPos: wrap.querySelector('.cs-tbl-cap-pos')?.value || 'top',
     headers,
     colModes,
+    colAligns,
     rows
   };
+}
+
+// ===== BUILDER GRAFIK / DIAGRAM STATISTIK (BATANG, LINGKARAN, GARIS, AREA, DONAT, STACKED) =====
+const CHART_COLORS = [
+  '#2563eb', '#0d9488', '#f59e0b', '#dc2626', '#7c3aed',
+  '#16a34a', '#ea580c', '#0284c7', '#db2777', '#4f46e5',
+  '#65a30d', '#0891b2'
+];
+
+function parseChartNumber(val) {
+  if (typeof val === 'number' && !isNaN(val)) return val;
+  const s = String(val ?? '').trim().replace(/\s+/g, '');
+  if (!s) return 0;
+  // Format ribuan Indonesia mis: 1.500 atau 1.250.000
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, '')) || 0;
+  // Format ribuan + desimal koma mis: 1.500,25
+  if (/^-?\d{1,3}(\.\d{3})+,\d+$/.test(s)) return Number(s.replace(/\./g, '').replace(',', '.')) || 0;
+  return Number(s.replace(',', '.')) || 0;
+}
+
+function formatChartNum(n) {
+  const num = Number(n || 0);
+  if (!isFinite(num)) return '0';
+  return num.toLocaleString('id-ID', { maximumFractionDigits: 2 });
+}
+
+function calcNiceAxisMax(maxVal) {
+  if (maxVal <= 0) return 10;
+  const exp = Math.floor(Math.log10(maxVal));
+  const pow = Math.pow(10, exp);
+  const norm = maxVal / pow;
+  let nice = 10;
+  if (norm <= 1.2) nice = 1.2;
+  else if (norm <= 1.5) nice = 1.5;
+  else if (norm <= 2) nice = 2;
+  else if (norm <= 2.5) nice = 2.5;
+  else if (norm <= 3) nice = 3;
+  else if (norm <= 4) nice = 4;
+  else if (norm <= 5) nice = 5;
+  else if (norm <= 6) nice = 6;
+  else if (norm <= 8) nice = 8;
+  return nice * pow;
+}
+
+function buildChartSVG(chartData) {
+  if (!chartData) return null;
+  const chartType = ['bar', 'hbar', 'stacked_bar', 'line', 'area', 'pie', 'donut'].includes(chartData.chartType)
+    ? chartData.chartType : 'bar';
+  const series = (Array.isArray(chartData.series) && chartData.series.length ? chartData.series : ['Nilai']).map(s => String(s || 'Seri'));
+  const rawRows = Array.isArray(chartData.rows) ? chartData.rows : [];
+  const rows = rawRows
+    .filter(r => r && (String(r.label || '').trim() !== '' || (Array.isArray(r.values) && r.values.some(v => parseChartNumber(v) !== 0))))
+    .map((r, i) => ({
+      label: String(r.label || `Data ${i + 1}`).trim(),
+      values: series.map((_, si) => Math.max(0, parseChartNumber(r.values && r.values[si])))
+    }));
+  if (!rows.length) return null;
+
+  const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const titleText = String(chartData.title || '').trim();
+  const unitLabel = String(chartData.unitLabel || '').trim();
+  const showValues = chartData.showValues !== false;
+
+  const W = 720;
+  let H = 400;
+  let inner = '';
+  let topOffset = 22;
+
+  if (titleText) {
+    inner += `<text x="${W / 2}" y="28" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="14.5" font-weight="bold">${renderSvgRichSpans(titleText, true, false)}</text>`;
+    topOffset = 46;
+  }
+
+  // ===== 1. PIE & DONUT CHART =====
+  if (chartType === 'pie' || chartType === 'donut') {
+    const vals = rows.map(r => r.values[0] || 0);
+    const total = vals.reduce((a, b) => a + b, 0);
+    if (total <= 0) return null;
+
+    const legendRows = rows.length;
+    H = Math.max(360, topOffset + Math.max(270, legendRows * 26 + 44));
+    const cx = 215;
+    const cy = topOffset + (H - topOffset) / 2;
+    const R = 115;
+    const innerR = chartType === 'donut' ? 56 : 0;
+
+    let startAngle = -Math.PI / 2;
+    rows.forEach((r, idx) => {
+      const v = vals[idx];
+      if (v <= 0) return;
+      const pct = (v / total) * 100;
+      const color = CHART_COLORS[idx % CHART_COLORS.length];
+      const frac = v / total;
+
+      if (frac >= 0.9999) {
+        inner += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${color}" stroke="#ffffff" stroke-width="2"/>`;
+        if (innerR > 0) inner += `<circle cx="${cx}" cy="${cy}" r="${innerR}" fill="#ffffff"/>`;
+      } else {
+        const angle = frac * Math.PI * 2;
+        const endAngle = startAngle + angle;
+        const largeArc = angle > Math.PI ? 1 : 0;
+        const x1 = cx + R * Math.cos(startAngle), y1 = cy + R * Math.sin(startAngle);
+        const x2 = cx + R * Math.cos(endAngle), y2 = cy + R * Math.sin(endAngle);
+
+        if (innerR > 0) {
+          const ix1 = cx + innerR * Math.cos(endAngle), iy1 = cy + innerR * Math.sin(endAngle);
+          const ix2 = cx + innerR * Math.cos(startAngle), iy2 = cy + innerR * Math.sin(startAngle);
+          inner += `<path d="M ${x1} ${y1} A ${R} ${R} 0 ${largeArc} 1 ${x2} ${y2} L ${ix1} ${iy1} A ${innerR} ${innerR} 0 ${largeArc} 0 ${ix2} ${iy2} Z" fill="${color}" stroke="#ffffff" stroke-width="2"/>`;
+        } else {
+          inner += `<path d="M ${cx} ${cy} L ${x1} ${y1} A ${R} ${R} 0 ${largeArc} 1 ${x2} ${y2} Z" fill="${color}" stroke="#ffffff" stroke-width="2"/>`;
+        }
+
+        if (showValues && pct >= 5) {
+          const midA = startAngle + angle / 2;
+          const lblR = innerR > 0 ? (innerR + R) / 2 : R * 0.64;
+          const lx = cx + lblR * Math.cos(midA);
+          const ly = cy + lblR * Math.sin(midA) + 4;
+          inner += `<text x="${lx}" y="${ly}" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="11" font-weight="bold">${pct.toFixed(1).replace('.', ',')}%</text>`;
+        }
+        startAngle = endAngle;
+      }
+    });
+
+    if (chartType === 'donut') {
+      inner += `<text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#64748b" font-family="Arial, sans-serif" font-size="11" font-weight="bold">TOTAL</text>`;
+      inner += `<text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="13.5" font-weight="bold">${esc(formatChartNum(total))}${unitLabel ? ' ' + esc(unitLabel) : ''}</text>`;
+    }
+
+    // Legenda kanan lengkap dengan nilai & persentase
+    const legX = 372;
+    let legY = Math.max(topOffset + 18, cy - (rows.length * 25) / 2 + 10);
+    rows.forEach((r, idx) => {
+      const v = vals[idx];
+      const pct = ((v / total) * 100).toFixed(1).replace('.', ',');
+      const color = CHART_COLORS[idx % CHART_COLORS.length];
+      const valText = `${formatChartNum(v)}${unitLabel ? ' ' + unitLabel : ''} (${pct}%)`;
+      inner += `<rect x="${legX}" y="${legY - 10}" width="13" height="13" rx="3" fill="${color}"/>`;
+      inner += `<text x="${legX + 20}" y="${legY}" fill="#0f172a" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold">${esc(r.label.slice(0, 26))}</text>`;
+      inner += `<text x="${legX + 20}" y="${legY + 13}" fill="#475569" font-family="Arial, sans-serif" font-size="10.5">${esc(valText)}</text>`;
+      legY += 28;
+    });
+
+    return {
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#ffffff"/>${inner}</svg>`,
+      width: W,
+      height: H
+    };
+  }
+
+  // ===== 2. DIAGRAM BATANG HORIZONTAL (HBAR) =====
+  if (chartType === 'hbar') {
+    const showLegend = series.length > 1;
+    let legH = 0;
+    if (showLegend) {
+      legH = 26;
+      const itemW = Math.min(145, (W - 60) / series.length);
+      const startX = (W - itemW * series.length) / 2;
+      series.forEach((s, si) => {
+        const lx = startX + si * itemW;
+        inner += `<rect x="${lx}" y="${topOffset}" width="12" height="12" rx="2" fill="${CHART_COLORS[si % CHART_COLORS.length]}"/>`;
+        inner += `<text x="${lx + 17}" y="${topOffset + 10}" fill="#334155" font-family="Arial, sans-serif" font-size="11" font-weight="bold">${esc(s.slice(0, 18))}</text>`;
+      });
+    }
+
+    const plotTop = topOffset + legH + 10;
+    const plotLeft = 160;
+    const plotRight = W - 64;
+    const plotW = plotRight - plotLeft;
+    const barH = Math.max(12, Math.min(24, Math.floor(32 / series.length)));
+    const groupH = Math.max(30, series.length * (barH + 3) + 14);
+    const plotH = rows.length * groupH;
+    H = plotTop + plotH + 46;
+
+    const maxRaw = Math.max(...rows.flatMap(r => r.values), 0);
+    const maxAxis = calcNiceAxisMax(maxRaw);
+    const ticks = 5;
+
+    for (let t = 0; t <= ticks; t++) {
+      const val = (maxAxis / ticks) * t;
+      const x = plotLeft + (val / maxAxis) * plotW;
+      inner += `<line x1="${x}" y1="${plotTop}" x2="${x}" y2="${plotTop + plotH}" stroke="#e2e8f0" stroke-width="1"/>`;
+      inner += `<text x="${x}" y="${plotTop + plotH + 16}" text-anchor="middle" fill="#475569" font-family="Arial, sans-serif" font-size="10.5">${esc(formatChartNum(val))}</text>`;
+    }
+    if (unitLabel) {
+      inner += `<text x="${plotLeft + plotW / 2}" y="${H - 8}" text-anchor="middle" fill="#64748b" font-family="Arial, sans-serif" font-size="11" font-weight="bold">${esc(unitLabel)}</text>`;
+    }
+
+    inner += `<line x1="${plotLeft}" y1="${plotTop}" x2="${plotLeft}" y2="${plotTop + plotH}" stroke="#334155" stroke-width="1.5"/>`;
+    inner += `<line x1="${plotLeft}" y1="${plotTop + plotH}" x2="${plotRight}" y2="${plotTop + plotH}" stroke="#334155" stroke-width="1.5"/>`;
+
+    rows.forEach((r, ri) => {
+      const gy = plotTop + ri * groupH;
+      const lblLines = wrapSvgText(r.label, 21).slice(0, 2);
+      const lStartY = gy + (groupH - lblLines.length * 13) / 2 + 10;
+      lblLines.forEach((ln, li) => {
+        inner += `<text x="${plotLeft - 8}" y="${lStartY + li * 13}" text-anchor="end" fill="#0f172a" font-family="Arial, sans-serif" font-size="11">${esc(ln)}</text>`;
+      });
+
+      const barsTotalH = series.length * barH + (series.length - 1) * 3;
+      const byStart = gy + (groupH - barsTotalH) / 2;
+      r.values.forEach((v, si) => {
+        const bw = maxAxis > 0 ? (v / maxAxis) * plotW : 0;
+        const by = byStart + si * (barH + 3);
+        const color = series.length === 1 ? CHART_COLORS[ri % CHART_COLORS.length] : CHART_COLORS[si % CHART_COLORS.length];
+        inner += `<rect x="${plotLeft}" y="${by}" width="${Math.max(0, bw)}" height="${barH}" rx="3" fill="${color}"/>`;
+        if (showValues) {
+          inner += `<text x="${plotLeft + bw + 5}" y="${by + barH / 2 + 4}" fill="#0f172a" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold">${esc(formatChartNum(v))}</text>`;
+        }
+      });
+    });
+
+    return {
+      svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#ffffff"/>${inner}</svg>`,
+      width: W,
+      height: H
+    };
+  }
+
+  // ===== 3. BAR VERTIKAL, STACKED BAR, LINE, & AREA =====
+  const showLegend = series.length > 1;
+  let legH = 0;
+  if (showLegend) {
+    legH = 26;
+    const itemW = Math.min(150, (W - 60) / series.length);
+    const startX = (W - itemW * series.length) / 2;
+    series.forEach((s, si) => {
+      const lx = startX + si * itemW;
+      inner += `<rect x="${lx}" y="${topOffset}" width="12" height="12" rx="2" fill="${CHART_COLORS[si % CHART_COLORS.length]}"/>`;
+      inner += `<text x="${lx + 17}" y="${topOffset + 10}" fill="#334155" font-family="Arial, sans-serif" font-size="11" font-weight="bold">${esc(s.slice(0, 18))}</text>`;
+    });
+  }
+
+  const plotTop = topOffset + legH + 14;
+  const plotLeft = 74;
+  const plotRight = W - 26;
+  const plotBottom = 336;
+  const plotW = plotRight - plotLeft;
+  const plotH = plotBottom - plotTop;
+  H = 400;
+
+  let maxRaw = 0;
+  if (chartType === 'stacked_bar') {
+    maxRaw = Math.max(...rows.map(r => r.values.reduce((a, b) => a + b, 0)), 0);
+  } else {
+    maxRaw = Math.max(...rows.flatMap(r => r.values), 0);
+  }
+  const maxAxis = calcNiceAxisMax(maxRaw);
+  const ticks = 5;
+
+  // Grid & sumbu Y
+  for (let t = 0; t <= ticks; t++) {
+    const val = (maxAxis / ticks) * t;
+    const y = plotBottom - (val / maxAxis) * plotH;
+    inner += `<line x1="${plotLeft}" y1="${y}" x2="${plotRight}" y2="${y}" stroke="#e2e8f0" stroke-width="1"/>`;
+    inner += `<text x="${plotLeft - 8}" y="${y + 4}" text-anchor="end" fill="#475569" font-family="Arial, sans-serif" font-size="10.5">${esc(formatChartNum(val))}</text>`;
+  }
+  if (unitLabel) {
+    inner += `<text x="16" y="${plotTop + plotH / 2}" text-anchor="middle" transform="rotate(-90 16 ${plotTop + plotH / 2})" fill="#64748b" font-family="Arial, sans-serif" font-size="11" font-weight="bold">${esc(unitLabel)}</text>`;
+  }
+
+  inner += `<line x1="${plotLeft}" y1="${plotTop}" x2="${plotLeft}" y2="${plotBottom}" stroke="#334155" stroke-width="1.5"/>`;
+  inner += `<line x1="${plotLeft}" y1="${plotBottom}" x2="${plotRight}" y2="${plotBottom}" stroke="#334155" stroke-width="1.5"/>`;
+
+  const catStep = plotW / rows.length;
+  const maxLblChars = Math.max(8, Math.floor(catStep / 7));
+
+  // Label sumbu X
+  rows.forEach((r, ri) => {
+    const cx = (chartType === 'line' || chartType === 'area')
+      ? (rows.length === 1 ? plotLeft + plotW / 2 : plotLeft + 24 + (ri / (rows.length - 1)) * (plotW - 48))
+      : (plotLeft + ri * catStep + catStep / 2);
+    const lblLines = wrapSvgText(r.label, maxLblChars).slice(0, 2);
+    lblLines.forEach((ln, li) => {
+      inner += `<text x="${cx}" y="${plotBottom + 16 + li * 13}" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="10.5">${esc(ln)}</text>`;
+    });
+  });
+
+  if (chartType === 'bar') {
+    const groupPad = Math.max(8, catStep * 0.22);
+    const availGroupW = Math.max(12, catStep - groupPad);
+    const barGap = series.length > 1 ? 3 : 0;
+    const barW = Math.max(6, Math.min(54, (availGroupW - barGap * (series.length - 1)) / series.length));
+
+    rows.forEach((r, ri) => {
+      const totalBarsW = series.length * barW + (series.length - 1) * barGap;
+      const startX = plotLeft + ri * catStep + (catStep - totalBarsW) / 2;
+      r.values.forEach((v, si) => {
+        const bh = maxAxis > 0 ? (v / maxAxis) * plotH : 0;
+        const bx = startX + si * (barW + barGap);
+        const by = plotBottom - bh;
+        const color = series.length === 1 ? CHART_COLORS[ri % CHART_COLORS.length] : CHART_COLORS[si % CHART_COLORS.length];
+        inner += `<rect x="${bx}" y="${by}" width="${barW}" height="${Math.max(0, bh)}" rx="3" fill="${color}"/>`;
+        if (showValues) {
+          inner += `<text x="${bx + barW / 2}" y="${Math.max(plotTop - 2, by - 5)}" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="10" font-weight="bold">${esc(formatChartNum(v))}</text>`;
+        }
+      });
+    });
+  } else if (chartType === 'stacked_bar') {
+    const barW = Math.max(16, Math.min(56, catStep * 0.56));
+    rows.forEach((r, ri) => {
+      const bx = plotLeft + ri * catStep + (catStep - barW) / 2;
+      let curBottom = plotBottom;
+      let sumV = 0;
+      r.values.forEach((v, si) => {
+        const bh = maxAxis > 0 ? (v / maxAxis) * plotH : 0;
+        const by = curBottom - bh;
+        const color = CHART_COLORS[si % CHART_COLORS.length];
+        inner += `<rect x="${bx}" y="${by}" width="${barW}" height="${Math.max(0, bh)}" fill="${color}" stroke="#ffffff" stroke-width="1"/>`;
+        if (showValues && bh >= 16) {
+          inner += `<text x="${bx + barW / 2}" y="${by + bh / 2 + 4}" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="9.8" font-weight="bold">${esc(formatChartNum(v))}</text>`;
+        }
+        curBottom = by;
+        sumV += v;
+      });
+      if (showValues) {
+        inner += `<text x="${bx + barW / 2}" y="${Math.max(plotTop - 2, curBottom - 5)}" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="10.5" font-weight="bold">${esc(formatChartNum(sumV))}</text>`;
+      }
+    });
+  } else if (chartType === 'line' || chartType === 'area') {
+    series.forEach((_, si) => {
+      const color = CHART_COLORS[si % CHART_COLORS.length];
+      const pts = rows.map((r, ri) => {
+        const x = rows.length === 1 ? plotLeft + plotW / 2 : plotLeft + 24 + (ri / (rows.length - 1)) * (plotW - 48);
+        const y = plotBottom - (maxAxis > 0 ? (r.values[si] / maxAxis) * plotH : 0);
+        return { x, y, v: r.values[si] };
+      });
+
+      if (chartType === 'area' && pts.length >= 2) {
+        const areaPath = `M ${pts[0].x} ${plotBottom} ` + pts.map(p => `L ${p.x} ${p.y}`).join(' ') + ` L ${pts[pts.length - 1].x} ${plotBottom} Z`;
+        inner += `<path d="${areaPath}" fill="${color}" fill-opacity="0.18"/>`;
+      }
+      if (pts.length >= 2) {
+        const poly = pts.map(p => `${p.x},${p.y}`).join(' ');
+        inner += `<polyline points="${poly}" fill="none" stroke="${color}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>`;
+      }
+      pts.forEach(p => {
+        inner += `<circle cx="${p.x}" cy="${p.y}" r="4.5" fill="#ffffff" stroke="${color}" stroke-width="2.5"/>`;
+        if (showValues) {
+          inner += `<text x="${p.x}" y="${Math.max(plotTop - 2, p.y - 9)}" text-anchor="middle" fill="#0f172a" font-family="Arial, sans-serif" font-size="10" font-weight="bold">${esc(formatChartNum(p.v))}</text>`;
+        }
+      });
+    });
+  }
+
+  return {
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}"><rect width="100%" height="100%" fill="#ffffff"/>${inner}</svg>`,
+    width: W,
+    height: H
+  };
+}
+
+function initChartEditorInSection(wrap, chartData = {}) {
+  const thead = wrap.querySelector('.ch-thead');
+  const tbody = wrap.querySelector('.ch-tbody');
+  const typeSel = wrap.querySelector('.ch-type-sel');
+  const titleInp = wrap.querySelector('.ch-title-inp');
+  const unitInp = wrap.querySelector('.ch-unit-inp');
+  const showValCb = wrap.querySelector('.ch-show-val');
+
+  let series = Array.isArray(chartData.series) && chartData.series.length
+    ? chartData.series.map(s => String(s ?? ''))
+    : ['Tahun 2025', 'Tahun 2026'];
+  let rows = Array.isArray(chartData.rows) && chartData.rows.length
+    ? chartData.rows.map(r => ({
+        label: String((r && r.label) ?? ''),
+        values: Array.isArray(r && r.values) ? r.values.map(v => String(v ?? '')) : []
+      }))
+    : [
+        { label: 'Triwulan I', values: ['12', '18'] },
+        { label: 'Triwulan II', values: ['15', '22'] },
+        { label: 'Triwulan III', values: ['20', '27'] }
+      ];
+
+  const syncFromDom = () => {
+    const sInps = Array.from(thead.querySelectorAll('.ch-series-inp'));
+    if (sInps.length) series = sInps.map(i => i.value);
+    const trs = Array.from(tbody.querySelectorAll('tr'));
+    if (trs.length) {
+      rows = trs.map(tr => ({
+        label: tr.querySelector('.ch-lbl-inp')?.value ?? '',
+        values: Array.from(tr.querySelectorAll('.ch-val-inp')).map(i => i.value)
+      }));
+    }
+  };
+
+  const renderPreview = () => renderSectionChartPreview(wrap);
+
+  const renderGrid = () => {
+    const numSeries = Math.max(1, series.length);
+    rows = rows.map(r => {
+      const vals = (r.values || []).slice(0, numSeries);
+      while (vals.length < numSeries) vals.push('');
+      return { label: r.label, values: vals };
+    });
+
+    thead.innerHTML = '';
+    const hTr = document.createElement('tr');
+    hTr.innerHTML = `<th style="min-width:155px;">Kategori / Label</th>`;
+    series.forEach((s, si) => {
+      const th = document.createElement('th');
+      th.innerHTML = `
+        <div class="tbl-head-wrap">
+          <input type="text" class="ch-series-inp" placeholder="Seri ${si + 1}" value="${escapeHtml(s)}">
+          ${numSeries > 1 ? `<button type="button" class="btn-xs btn-del ch-del-series" data-si="${si}" title="Hapus Seri">✕</button>` : ''}
+        </div>
+      `;
+      hTr.appendChild(th);
+    });
+    const actTh = document.createElement('th');
+    actTh.style.width = '40px';
+    hTr.appendChild(actTh);
+    thead.appendChild(hTr);
+
+    tbody.innerHTML = '';
+    rows.forEach((r, ri) => {
+      const tr = document.createElement('tr');
+      let html = `<td><input type="text" class="ch-lbl-inp" placeholder="Mis: Januari / Unit A" value="${escapeHtml(r.label)}"></td>`;
+      r.values.forEach((v, si) => {
+        html += `<td><input type="text" inputmode="decimal" class="ch-val-inp" placeholder="0" value="${escapeHtml(v)}"></td>`;
+      });
+      html += `<td class="center"><button type="button" class="btn-xs btn-del ch-del-row" data-ri="${ri}" title="Hapus Baris">✕</button></td>`;
+      tr.innerHTML = html;
+      tbody.appendChild(tr);
+    });
+
+    thead.querySelectorAll('.ch-series-inp').forEach(i => i.addEventListener('input', renderPreview));
+    tbody.querySelectorAll('input').forEach(i => i.addEventListener('input', renderPreview));
+
+    thead.querySelectorAll('.ch-del-series').forEach(btn => {
+      btn.onclick = () => {
+        syncFromDom();
+        if (series.length <= 1) return;
+        const si = Number(btn.dataset.si);
+        series.splice(si, 1);
+        rows.forEach(r => r.values.splice(si, 1));
+        renderGrid();
+      };
+    });
+    tbody.querySelectorAll('.ch-del-row').forEach(btn => {
+      btn.onclick = () => {
+        syncFromDom();
+        if (rows.length <= 1) return;
+        rows.splice(Number(btn.dataset.ri), 1);
+        renderGrid();
+      };
+    });
+    renderPreview();
+  };
+
+  wrap.querySelector('.btn-ch-add-series').onclick = () => {
+    syncFromDom();
+    series.push(`Seri ${series.length + 1}`);
+    rows.forEach(r => r.values.push('0'));
+    renderGrid();
+  };
+  wrap.querySelector('.btn-ch-add-row').onclick = () => {
+    syncFromDom();
+    rows.push({ label: `Data ${rows.length + 1}`, values: Array(series.length).fill('0') });
+    renderGrid();
+  };
+  if (typeSel) typeSel.addEventListener('change', renderPreview);
+  if (titleInp) titleInp.addEventListener('input', renderPreview);
+  if (unitInp) unitInp.addEventListener('input', renderPreview);
+  if (showValCb) showValCb.addEventListener('change', renderPreview);
+
+  renderGrid();
+}
+
+function readChartFromContainer(wrap) {
+  const series = Array.from(wrap.querySelectorAll('.ch-thead .ch-series-inp')).map(i => i.value.trim() || 'Nilai');
+  const rows = Array.from(wrap.querySelectorAll('.ch-tbody tr')).map(tr => ({
+    label: tr.querySelector('.ch-lbl-inp')?.value.trim() || '',
+    values: Array.from(tr.querySelectorAll('.ch-val-inp')).map(i => i.value.trim())
+  })).filter(r => r.label !== '' || r.values.some(v => v !== ''));
+
+  return {
+    intro: wrap.querySelector('.cs-chart-intro')?.value.trim() || '',
+    caption: wrap.querySelector('.cs-chart-caption')?.value.trim() || '',
+    captionPos: wrap.querySelector('.cs-chart-cap-pos')?.value || 'bottom',
+    chartType: wrap.querySelector('.ch-type-sel')?.value || 'bar',
+    title: wrap.querySelector('.ch-title-inp')?.value.trim() || '',
+    unitLabel: wrap.querySelector('.ch-unit-inp')?.value.trim() || '',
+    showValues: wrap.querySelector('.ch-show-val') ? !!wrap.querySelector('.ch-show-val').checked : true,
+    series: series.length ? series : ['Nilai'],
+    rows
+  };
+}
+
+function renderSectionChartPreview(wrap) {
+  const prevBox = wrap.querySelector('.cs-chart-preview');
+  if (!prevBox) return;
+  const data = readChartFromContainer(wrap);
+  const svgObj = buildChartSVG(data);
+  prevBox.innerHTML = svgObj ? svgObj.svg : '';
+  prevBox.classList.toggle('hidden', !svgObj);
+}
+
+function getChartEditorBodyHtml(chData = {}) {
+  const ct = chData.chartType || 'bar';
+  const showVals = chData.showValues !== false;
+  return `
+    <div class="chart-controls-grid">
+      <div>
+        <small class="muted"><b>Jenis Grafik / Diagram</b></small>
+        <select class="ch-type-sel">
+          <option value="bar" ${ct === 'bar' ? 'selected' : ''}>📊 Diagram Batang Vertikal</option>
+          <option value="hbar" ${ct === 'hbar' ? 'selected' : ''}>📊 Diagram Batang Horizontal</option>
+          <option value="stacked_bar" ${ct === 'stacked_bar' ? 'selected' : ''}>🧱 Diagram Batang Bertumpuk</option>
+          <option value="line" ${ct === 'line' ? 'selected' : ''}>📈 Diagram Garis (Pertumbuhan/Tren)</option>
+          <option value="area" ${ct === 'area' ? 'selected' : ''}>⛰️ Diagram Area (Pertumbuhan)</option>
+          <option value="pie" ${ct === 'pie' ? 'selected' : ''}>🥧 Diagram Lingkaran (Pie / %)</option>
+          <option value="donut" ${ct === 'donut' ? 'selected' : ''}>🍩 Diagram Donat (Pie + Total)</option>
+        </select>
+      </div>
+      <div>
+        <small class="muted"><b>Judul di Dalam Grafik (Opsional)</b></small>
+        <input type="text" class="ch-title-inp" placeholder="Mis: Pertumbuhan Aset BMN 2025–2026" value="${escapeHtml(chData.title || '')}">
+      </div>
+      <div>
+        <small class="muted"><b>Satuan / Sumbu Nilai (Opsional)</b></small>
+        <input type="text" class="ch-unit-inp" placeholder="Mis: Unit / Juta Rp / %" value="${escapeHtml(chData.unitLabel || '')}">
+      </div>
+    </div>
+    <div class="chart-toolbar-bar">
+      <label class="inline-controls" style="cursor:pointer;font-size:12.5px;font-weight:600;">
+        <input type="checkbox" class="bulk-checkbox ch-show-val" ${showVals ? 'checked' : ''}>
+        <span>Tampilkan Angka / Persentase di Grafik</span>
+      </label>
+      <div class="inline-controls">
+        <button type="button" class="btn btn-xs btn-secondary btn-ch-add-series">+ Tambah Seri Perbandingan</button>
+        <button type="button" class="btn btn-xs btn-secondary btn-ch-add-row">+ Tambah Baris Kategori</button>
+      </div>
+    </div>
+    <div class="table-responsive">
+      <table class="data-table compact-table chart-data-table">
+        <thead class="ch-thead"></thead>
+        <tbody class="ch-tbody"></tbody>
+      </table>
+    </div>
+    <div class="flowchart-preview cs-chart-preview hidden"></div>
+  `;
 }
 
 // ===== BUILDER DIAGRAM INTERAKTIF PER BAGIAN / SISIPAN =====
@@ -2297,7 +2880,7 @@ function getSectionUnitInfo(sectionWrap) {
     const count = sectionWrap.querySelectorAll('.cs-blocks-box > .dyn-row').length;
     return { count, label: 'Sub-Bagian' };
   }
-  return { count: 0, label: t === 'table' ? 'Tabel' : 'Diagram' };
+  return { count: 0, label: t === 'table' ? 'Tabel' : (t === 'chart' ? 'Grafik' : 'Diagram') };
 }
 
 function refreshSectionEmbedPlacementOptions(sectionWrap) {
@@ -2355,7 +2938,7 @@ async function handleEmbedImageUpload(file, card) {
 }
 
 function createEmbedCardElement(sectionWrap, emb = {}) {
-  const kind = ['image', 'table', 'diagram'].includes(emb.kind) ? emb.kind : 'image';
+  const kind = ['image', 'table', 'diagram', 'chart'].includes(emb.kind) ? emb.kind : 'image';
   const eid = emb.id || ('emb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
   const defaultCapPos = kind === 'table' ? 'top' : 'bottom';
   const capPos = emb.captionPos === 'top' || emb.captionPos === 'bottom' ? emb.captionPos : defaultCapPos;
@@ -2363,12 +2946,20 @@ function createEmbedCardElement(sectionWrap, emb = {}) {
   const badgeMap = {
     image: '🖼️ Sisipan Gambar',
     table: '📊 Sisipan Tabel',
-    diagram: '🔀 Sisipan Diagram'
+    diagram: '🔀 Sisipan Diagram Alur',
+    chart: '📈 Sisipan Grafik Data'
+  };
+  const labelKindMap = {
+    image: 'Gambar',
+    table: 'Tabel',
+    diagram: 'Diagram',
+    chart: 'Grafik'
   };
   const capPlaceholderMap = {
     image: 'Mis: Gambar 1.1 Gambar Proses (opsional)',
     table: 'Mis: Tabel 1.1 Alur Kegiatan (opsional)',
-    diagram: 'Mis: Gambar 2.1 Diagram Alur (opsional)'
+    diagram: 'Mis: Gambar 2.1 Diagram Alur (opsional)',
+    chart: 'Mis: Grafik 3.1 Perbandingan Data (opsional)'
   };
 
   const card = document.createElement('div');
@@ -2439,6 +3030,8 @@ function createEmbedCardElement(sectionWrap, emb = {}) {
       <div class="dynamic-list cs-diag-box"></div>
       <div class="flowchart-preview cs-diag-preview hidden"></div>
     `;
+  } else if (kind === 'chart') {
+    bodyHtml = getChartEditorBodyHtml(emb.chartData || {});
   }
 
   card.innerHTML = `
@@ -2456,7 +3049,7 @@ function createEmbedCardElement(sectionWrap, emb = {}) {
         <select class="emb-placement" data-saved-val="${escapeHtml(placement)}"></select>
       </div>
       <div>
-        <small class="muted"><b>Judul ${kind === 'table' ? 'Tabel' : (kind === 'diagram' ? 'Diagram' : 'Gambar')} (Opsional)</b></small>
+        <small class="muted"><b>Judul ${labelKindMap[kind]} (Opsional)</b></small>
         <input type="text" class="emb-caption" placeholder="${capPlaceholderMap[kind]}" value="${escapeHtml(emb.caption || '')}">
       </div>
       <div>
@@ -2498,6 +3091,8 @@ function createEmbedCardElement(sectionWrap, emb = {}) {
     const dArr = Array.isArray(emb.diagramItems) ? emb.diagramItems : [];
     if (dArr.length) dArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(card)));
     renderSectionFlowchartPreview(card);
+  } else if (kind === 'chart') {
+    initChartEditorInSection(card, emb.chartData || {});
   }
 
   return card;
@@ -2535,11 +3130,17 @@ function collectEmbedsFromSectionEl(sectionWrap) {
           diagramMeta: dObj.diagramMeta
         });
       }
+    } else if (kind === 'chart') {
+      const chartData = readChartFromContainer(card);
+      chartData.caption = caption;
+      chartData.captionPos = captionPos;
+      if (chartData.rows.length) {
+        out.push({ id, kind, placement, caption, captionPos, chartData });
+      }
     }
   });
   return out;
 }
-
 function collectSectionImageRefs(report) {
   const refs = [];
   const scanSubs = (subs) => {
@@ -2556,13 +3157,15 @@ function collectSectionImageRefs(report) {
 
 function createCustomSectionElement(sec = {}) {
   const sid = sec.id || ('cs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
-  const stype = ['paragraphs', 'list', 'blocks', 'table', 'diagram'].includes(sec.type) ? sec.type : 'paragraphs';
+  const stype = ['paragraphs', 'list', 'blocks', 'table', 'diagram', 'chart'].includes(sec.type) ? sec.type : 'paragraphs';
   const isStd = !!sec.isStandard;
   const tbl = sec.tableData || {};
   const tblCapPos = tbl.captionPos === 'bottom' ? 'bottom' : 'top';
   const dMeta = sec.diagramMeta || {};
   const diagCapPos = dMeta.captionPos === 'top' ? 'top' : 'bottom';
   const dLayout = sec.layout || 'vertical';
+  const chData = sec.chartData || {};
+  const chartCapPos = chData.captionPos === 'top' ? 'top' : 'bottom';
 
   const wrap = document.createElement('div');
   wrap.className = 'bab-sub-item' + (isStd ? '' : ' custom-sub-item');
@@ -2590,8 +3193,9 @@ function createCustomSectionElement(sec = {}) {
           <option value="paragraphs" ${stype === 'paragraphs' ? 'selected' : ''}>Paragraf Narasi</option>
           <option value="list" ${stype === 'list' ? 'selected' : ''}>Daftar Poin Bernomor (1, 2, 3)</option>
           <option value="blocks" ${stype === 'blocks' ? 'selected' : ''}>Judul Sub-Bagian &amp; Sub-Poin</option>
-          <option value="table" ${stype === 'table' ? 'selected' : ''}>Tabel (Kolom &amp; Baris Bebas)</option>
+          <option value="table" ${stype === 'table' ? 'selected' : ''}>Tabel (Kolom, Baris &amp; Perataan Bebas)</option>
           <option value="diagram" ${stype === 'diagram' ? 'selected' : ''}>Diagram Alur Otomatis</option>
+          <option value="chart" ${stype === 'chart' ? 'selected' : ''}>Grafik / Diagram Data (Batang, Lingkaran, Garis, dll.)</option>
         </select>
       </div>
     </div>
@@ -2682,14 +3286,28 @@ function createCustomSectionElement(sec = {}) {
       <div class="flowchart-preview cs-diag-preview hidden"></div>
     </div>
 
-    <!-- PANEL SISIPAN GAMBAR / TABEL / DIAGRAM (BERLAKU DI SEMUA FORMAT BAGIAN) -->
+    <!-- 6. GRAFIK / DIAGRAM DATA STATISTIK -->
+    <div class="cs-body-chart hidden">
+      <textarea class="intro-input cs-chart-intro" rows="2" placeholder="Teks pengantar di atas grafik (opsional)...">${escapeHtml(chData.intro || (stype === 'chart' ? (sec.intro || '') : ''))}</textarea>
+      <div class="caption-row-grid">
+        <input type="text" class="intro-input cs-chart-caption" style="margin-bottom:0;" placeholder="Judul Grafik (opsional), mis: Grafik 3.1 Pertumbuhan Data" value="${escapeHtml(chData.caption || '')}">
+        <select class="cs-chart-cap-pos" title="Posisi judul grafik">
+          <option value="top" ${chartCapPos === 'top' ? 'selected' : ''}>Posisi Judul: Di Atas Grafik</option>
+          <option value="bottom" ${chartCapPos === 'bottom' ? 'selected' : ''}>Posisi Judul: Di Bawah Grafik</option>
+        </select>
+      </div>
+      ${getChartEditorBodyHtml(chData)}
+    </div>
+
+    <!-- PANEL SISIPAN GAMBAR / TABEL / DIAGRAM / GRAFIK DATA -->
     <div class="section-embeds-box">
       <div class="section-embeds-head">
-        <small class="muted"><b>📎 Sisipkan Gambar / Tabel / Diagram di bagian ini (bisa atur penempatannya):</b></small>
+        <small class="muted"><b>📎 Sisipkan Gambar / Tabel / Diagram / Grafik di bagian ini (atur penempatan):</b></small>
         <div class="inline-controls">
           <button type="button" class="btn btn-xs btn-outline btn-add-emb-img">+ 🖼️ Gambar</button>
           <button type="button" class="btn btn-xs btn-outline btn-add-emb-tbl">+ 📊 Tabel</button>
-          <button type="button" class="btn btn-xs btn-outline btn-add-emb-diag">+ 🔀 Diagram</button>
+          <button type="button" class="btn btn-xs btn-outline btn-add-emb-diag">+ 🔀 Diagram Alur</button>
+          <button type="button" class="btn btn-xs btn-outline btn-add-emb-chart">+ 📈 Grafik Data</button>
         </div>
       </div>
       <div class="section-embeds-list"></div>
@@ -2704,18 +3322,27 @@ function createCustomSectionElement(sec = {}) {
   const bBody = wrap.querySelector('.cs-body-blocks');
   const tBody = wrap.querySelector('.cs-body-table');
   const dBody = wrap.querySelector('.cs-body-diagram');
+  const cBody = wrap.querySelector('.cs-body-chart');
   const lBox = wrap.querySelector('.cs-list-box');
   const bBox = wrap.querySelector('.cs-blocks-box');
   const dBox = wrap.querySelector('.cs-diag-box');
   const embedsList = wrap.querySelector('.section-embeds-list');
 
   let tableInitialized = false;
-const ensureTableReady = () => {
-  if (!tableInitialized) {
-    initTableEditorInSection(tBody, tbl);
-    tableInitialized = true;
-  }
-};
+  const ensureTableReady = () => {
+    if (!tableInitialized) {
+      initTableEditorInSection(tBody, tbl);
+      tableInitialized = true;
+    }
+  };
+
+  let chartInitialized = false;
+  const ensureChartReady = () => {
+    if (!chartInitialized) {
+      initChartEditorInSection(cBody, chData);
+      chartInitialized = true;
+    }
+  };
 
   const syncPlacements = () => refreshSectionEmbedPlacementOptions(wrap);
 
@@ -2726,10 +3353,12 @@ const ensureTableReady = () => {
     bBody.classList.toggle('hidden', t !== 'blocks');
     tBody.classList.toggle('hidden', t !== 'table');
     dBody.classList.toggle('hidden', t !== 'diagram');
+    cBody.classList.toggle('hidden', t !== 'chart');
     if (t === 'table') ensureTableReady();
-  if (t === 'diagram') renderSectionFlowchartPreview(dBody);
-  syncPlacements();
-};
+    if (t === 'diagram') renderSectionFlowchartPreview(dBody);
+    if (t === 'chart') ensureChartReady();
+    syncPlacements();
+  };
 
   titleInp.addEventListener('input', () => {
     titlePrev.textContent = stripFormatMarkers(titleInp.value.trim()) || 'Bagian Tambahan Baru';
@@ -2748,10 +3377,10 @@ const ensureTableReady = () => {
   lBox.addEventListener('click', (e) => { if (e.target.classList.contains('btn-del')) setTimeout(syncPlacements, 0); });
   bBox.addEventListener('click', (e) => { if (e.target.classList.contains('btn-del')) setTimeout(syncPlacements, 0); });
 
- dBody.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(dBody));
-dBody.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(dBody));
-dBody.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(dBody));
-dBody.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => renderSectionFlowchartPreview(dBody));
+  dBody.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(dBody));
+  dBody.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(dBody));
+  dBody.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(dBody));
+  dBody.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => renderSectionFlowchartPreview(dBody));
   wrap.querySelector('.btn-del-custom-sec').onclick = () => {
     wrap.remove();
     refreshAllBabSectionLetters();
@@ -2765,6 +3394,7 @@ dBody.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => rende
   wrap.querySelector('.btn-add-emb-img').onclick = () => addEmbedOfKind('image');
   wrap.querySelector('.btn-add-emb-tbl').onclick = () => addEmbedOfKind('table');
   wrap.querySelector('.btn-add-emb-diag').onclick = () => addEmbedOfKind('diagram');
+  wrap.querySelector('.btn-add-emb-chart').onclick = () => addEmbedOfKind('chart');
 
   if (Array.isArray(sec.items) && sec.items.length && stype !== 'diagram') {
     sec.items.forEach(it => appendSimpleRowToEl(lBox, 'Tulis poin...', it));
@@ -2773,10 +3403,11 @@ dBody.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => rende
     sec.blocks.forEach(bl => appendBlockRowToEl(bBox, bl));
   }
   if (stype === 'table') ensureTableReady();
+  if (stype === 'chart') ensureChartReady();
   const diagArr = Array.isArray(sec.diagramItems) ? sec.diagramItems : (stype === 'diagram' && Array.isArray(sec.items) ? sec.items : []);
   if (diagArr.length) {
-  diagArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(dBody)));
-}
+    diagArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(dBody)));
+  }
   if (Array.isArray(sec.embeds) && sec.embeds.length) {
     sec.embeds.forEach(emb => embedsList.appendChild(createEmbedCardElement(wrap, emb)));
   }
@@ -2784,7 +3415,6 @@ dBody.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => rende
   syncTypeView();
   return wrap;
 }
-
 window.addCustomSectionToBab = function (babNum, sec = {}) {
   const list = document.getElementById(`bab-${babNum}-sections`);
   if (!list) return;
@@ -2847,7 +3477,9 @@ function readSectionFromEl(el, includeEmptyIfStandard = false) {
     ? (el.querySelector('.cs-list-intro')?.value.trim() || '')
     : (type === 'blocks'
       ? (el.querySelector('.cs-blocks-intro')?.value.trim() || '')
-      : (type === 'diagram' ? (el.querySelector('.cs-diag-intro')?.value.trim() || '') : ''));
+      : (type === 'diagram'
+        ? (el.querySelector('.cs-diag-intro')?.value.trim() || '')
+        : (type === 'chart' ? (el.querySelector('.cs-chart-intro')?.value.trim() || '') : '')));
 
   const items = [];
   el.querySelectorAll('.cs-list-box > .dyn-row textarea').forEach(t => {
@@ -2877,6 +3509,11 @@ function readSectionFromEl(el, includeEmptyIfStandard = false) {
     diagramMeta = dObj.diagramMeta;
   }
 
+  let chartData = null;
+  if (type === 'chart') {
+    chartData = readChartFromContainer(el.querySelector('.cs-body-chart') || el);
+  }
+
   const embeds = collectEmbedsFromSectionEl(el);
 
   const hasContent = (type === 'paragraphs' && !!text)
@@ -2884,6 +3521,7 @@ function readSectionFromEl(el, includeEmptyIfStandard = false) {
     || (type === 'blocks' && blocks.length > 0)
     || (type === 'table' && tableData && (tableData.rows.length > 0 || tableData.headers.some(Boolean)))
     || (type === 'diagram' && diagramItems.length > 0)
+    || (type === 'chart' && chartData && chartData.rows.length > 0)
     || embeds.length > 0;
 
   if (!hasContent && !includeEmptyIfStandard) return null;
@@ -2899,10 +3537,10 @@ function readSectionFromEl(el, includeEmptyIfStandard = false) {
     layout,
     diagramItems,
     diagramMeta,
+    chartData,
     embeds
   };
 }
-
 function collectDynamicBabStructure() {
   const babTitles = {};
   const babSectionOrders = {};
@@ -4610,12 +5248,19 @@ function buildFlowchartSVG(items, layout = 'vertical', meta = {}) {
 
 window.renderFlowchartPreview = function () {
   document.querySelectorAll('#report-form .bab-sub-item').forEach(el => {
-    if (el.querySelector('.cs-type')?.value === 'diagram') {
+    const t = el.querySelector('.cs-type')?.value;
+    if (t === 'diagram') {
       const dBody = el.querySelector('.cs-body-diagram');
       if (dBody) renderSectionFlowchartPreview(dBody);
+    } else if (t === 'chart') {
+      const cBody = el.querySelector('.cs-body-chart');
+      if (cBody) renderSectionChartPreview(cBody);
     }
     el.querySelectorAll('.embed-card[data-embed-kind="diagram"]').forEach(card => {
       renderSectionFlowchartPreview(card);
+    });
+    el.querySelectorAll('.embed-card[data-embed-kind="chart"]').forEach(card => {
+      renderSectionChartPreview(card);
     });
   });
 };
@@ -6321,6 +6966,7 @@ function buildDynamicChapters(report) {
     if (e.kind === 'image') return !!e.fileId;
     if (e.kind === 'table') return e.tableData && ((e.tableData.rows || []).length > 0 || (e.tableData.headers || []).some(Boolean));
     if (e.kind === 'diagram') return Array.isArray(e.diagramItems) && e.diagramItems.length > 0;
+    if (e.kind === 'chart') return e.chartData && Array.isArray(e.chartData.rows) && e.chartData.rows.length > 0;
     return false;
   });
 
@@ -6343,6 +6989,7 @@ function buildDynamicChapters(report) {
       const td = s.tableData || {};
       const headers = Array.isArray(td.headers) ? td.headers : [];
       const colModes = Array.isArray(td.colModes) ? td.colModes : [];
+      const colAligns = Array.isArray(td.colAligns) ? td.colAligns.map(normalizeColAlignVal) : [];
       const rows = Array.isArray(td.rows) ? td.rows.filter(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== '')) : [];
       if (headers.some(Boolean) || rows.length || embeds.length) {
         return {
@@ -6355,6 +7002,7 @@ function buildDynamicChapters(report) {
             captionPos: td.captionPos === 'bottom' ? 'bottom' : 'top',
             headers,
             colModes,
+            colAligns,
             rows
           } : null,
           embeds
@@ -6372,6 +7020,20 @@ function buildDynamicChapters(report) {
           items: dItems,
           layout: s.layout || 'vertical',
           diagramMeta: s.diagramMeta || {},
+          embeds
+        };
+      }
+    }
+    if (s.type === 'chart') {
+      const cd = s.chartData || {};
+      const hasRows = Array.isArray(cd.rows) && cd.rows.length > 0;
+      if (hasRows || embeds.length) {
+        return {
+          key: s.id,
+          title: s.title,
+          type: 'chart',
+          intro: cd.intro || s.intro || '',
+          chartData: hasRows ? cd : null,
           embeds
         };
       }
@@ -6406,10 +7068,16 @@ async function prepareChaptersWithDiagrams(report) {
       if (sub.type === 'diagram' && (sub.items || []).length) {
         const svgObj = buildFlowchartSVG(sub.items, sub.layout || 'vertical', sub.diagramMeta || {});
         sub.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
+      } else if (sub.type === 'chart' && sub.chartData) {
+        const svgObj = buildChartSVG(sub.chartData);
+        sub.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
       }
       for (const emb of (sub.embeds || [])) {
         if (emb.kind === 'diagram' && (emb.diagramItems || []).length) {
           const svgObj = buildFlowchartSVG(emb.diagramItems, emb.layout || 'vertical', emb.diagramMeta || {});
+          emb.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
+        } else if (emb.kind === 'chart' && emb.chartData) {
+          const svgObj = buildChartSVG(emb.chartData);
           emb.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
         }
       }
@@ -6628,7 +7296,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
     curY += 2;
   };
 
-  const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = null) => {
+const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = null) => {
     if (!tbl) return;
     if (tbl.intro) writeJustifiedParagraphs(tbl.intro, 0, true);
     const capText = String(overrideCaption !== null ? overrideCaption : (tbl.caption || '')).trim();
@@ -6643,20 +7311,28 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
     const numCols = Math.max(rawHeaders.length, ...(rawRows.map(r => r.length)), 1);
     const normHeaders = Array.from({ length: numCols }, (_, i) => String(rawHeaders[i] || ''));
     const normRows = rawRows.map(r => Array.from({ length: numCols }, (_, i) => String(r[i] || '')));
+    const normAligns = Array.from({ length: numCols }, (_, i) => normalizeColAlignVal(tbl.colAligns && tbl.colAligns[i]));
 
     const widthsMm = computeTableColumnWidthsMm(normHeaders, normRows, tbl.colModes || [], contentW, doc);
     const colStyles = {};
-    widthsMm.forEach((w, idx) => { colStyles[idx] = { cellWidth: w }; });
+    widthsMm.forEach((w, idx) => {
+      const a = normAligns[idx];
+      colStyles[idx] = { cellWidth: w, halign: a === 'justify' ? 'left' : a };
+    });
     const tableTotalW = widthsMm.reduce((a, b) => a + b, 0);
 
-    const headPlain = normHeaders.map(h => stripFormatMarkers(h));
+    // Header selalu rata tengah vertikal & horizontal (tidak tertimpa columnStyles)
+    const headRowDef = normHeaders.map(h => ({
+      content: stripFormatMarkers(h),
+      styles: { halign: 'center', valign: 'middle' }
+    }));
     const bodyPlain = normRows.map(r => r.map(c => stripFormatMarkers(c)));
 
     const pageBefore = doc.internal.getNumberOfPages();
     doc.autoTable({
       startY: curY,
       showHead: 'everyPage',
-      head: [headPlain],
+      head: [headRowDef],
       body: bodyPlain,
       theme: 'grid',
       tableWidth: tableTotalW,
@@ -6679,24 +7355,28 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
         valign: 'middle'
       },
       bodyStyles: {
-        halign: 'left',
         valign: 'top'
       },
       columnStyles: colStyles,
       margin: { top: mT, left: mL, right: mR, bottom: mB + 6 },
       willDrawCell: (data) => {
-        const rawText = data.section === 'head'
-          ? normHeaders[data.column.index]
-          : (normRows[data.row.index] ? normRows[data.row.index][data.column.index] : '');
-        if (hasInlineFormatting(rawText)) {
+        const isHead = data.section === 'head';
+        const colIdx = data.column.index;
+        const rawText = isHead
+          ? normHeaders[colIdx]
+          : (normRows[data.row.index] ? normRows[data.row.index][colIdx] : '');
+        const cellAlign = isHead ? 'center' : (normAligns[colIdx] || 'left');
+        if (hasInlineFormatting(rawText) || (!isHead && cellAlign === 'justify')) {
           data.cell._rawRich = rawText;
+          data.cell._cellAlign = cellAlign;
           data.cell.text = [];
         }
       },
       didDrawCell: (data) => {
         const rawText = data.cell._rawRich;
-        if (!rawText) return;
+        if (rawText === undefined) return;
         const isHead = data.section === 'head';
+        const cellAlign = data.cell._cellAlign || (isHead ? 'center' : 'left');
         const padL = data.cell.padding('left');
         const padR = data.cell.padding('right');
         const padT = data.cell.padding('top');
@@ -6706,21 +7386,26 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
         doc.setFontSize(10.5);
         doc.setTextColor(15);
 
-        const allWrapped = [];
+        const paraLinesList = [];
         String(rawText).split(/\r?\n/).forEach(para => {
           const wLines = wrapRichParagraphLines(doc, para, cellW, cellW, isHead, false, 'times');
-          if (wLines.length) allWrapped.push(...wLines);
-          else allWrapped.push([]);
+          if (wLines.length) {
+            wLines.forEach((wl, li) => paraLinesList.push({ words: wl, isLast: li === wLines.length - 1 }));
+          } else {
+            paraLinesList.push({ words: [], isLast: true });
+          }
         });
 
-        const totalH = allWrapped.length * lH;
+        const totalH = paraLinesList.length * lH;
         let ty = isHead
           ? (data.cell.y + padT + Math.max(0, (data.cell.height - padT - padB - totalH) / 2) + 3.4)
           : (data.cell.y + padT + 3.4);
 
-        allWrapped.forEach(wLine => {
-          if (wLine.length) {
-            drawRichLine(doc, wLine, data.cell.x + padL, ty, cellW, false, isHead ? 'center' : 'left', 'times');
+        paraLinesList.forEach(item => {
+          if (item.words.length) {
+            const doJustify = !isHead && cellAlign === 'justify' && !item.isLast;
+            const alignMode = cellAlign === 'justify' ? 'left' : cellAlign;
+            drawRichLine(doc, item.words, data.cell.x + padL, ty, cellW, doJustify, alignMode, 'times');
           }
           ty += lH;
         });
@@ -6744,6 +7429,8 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
         renderCustomTableToPdf(emb.tableData, emb.caption, emb.captionPos || 'top');
       } else if (emb.kind === 'diagram' && emb.png) {
         renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.90);
+      } else if (emb.kind === 'chart' && emb.png) {
+        renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.92, 118);
       } else if (emb.kind === 'image' && emb.dataUrl) {
         const dim = await getImageDimensions(emb.dataUrl);
         renderVisualWithCaptionToPdf({ dataUrl: emb.dataUrl, width: dim.w, height: dim.h }, emb.caption, emb.captionPos || 'bottom', 0.84, 105);
