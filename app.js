@@ -6849,6 +6849,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
       showToast(res.message, 'success');
       await loadGroupsList(true);
+      resetGroupForm(false);
 
       if (returnToDaftar) {
         if (prevDetailKey) {
