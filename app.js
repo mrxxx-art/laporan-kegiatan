@@ -6282,7 +6282,6 @@ BUKA_KUNCI_KELOMPOK: { label: 'Buka Kunci Kelompok', badge: 'badge-blue', cat: '
   BUKA_KUNCI_EDIT_MASSAL: { label: 'Buka Kunci Massal', badge: 'badge-blue', cat: 'LAPORAN' },
    ATUR_AKSES_LIHAT: { label: 'Atur Akses Lihat', badge: 'badge-blue', cat: 'LAPORAN' },
    HILANGKAN_SK_LAPORAN: { label: 'Hilangkan SK', badge: 'badge-warn', cat: 'LAPORAN' },
-   HILANGKAN_SK_LAPORAN: { label: 'Hilangkan SK', badge: 'badge-warn', cat: 'LAPORAN' },
   HAPUS_LAPORAN: { label: 'Hapus Laporan', badge: 'badge-red', cat: 'LAPORAN' },
   HAPUS_LAPORAN_MASSAL: { label: 'Hapus Massal', badge: 'badge-red', cat: 'LAPORAN' },
   PINDAH_KELOMPOK: { label: 'Pindah Kelompok', badge: 'badge-warn', cat: 'LAPORAN' },
@@ -6804,6 +6803,68 @@ document.addEventListener('DOMContentLoaded', () => {
     resetGroupForm(true);
     setPageMeta('Buat Kelompok Baru', '#/buat-laporan/kelompok-baru', true);
   });
+
+  bindRupiahInput(document.getElementById('grp-nominal-default'));
+  bindRupiahInput(document.getElementById('rep-nominal-default'));
+
+  document.getElementById('btn-grp-apply-nominal').addEventListener('click', () => {
+    const val = formatNumberInputVal(document.getElementById('grp-nominal-default').value);
+    document.getElementById('grp-nominal-default').value = val;
+    document.querySelectorAll('#grp-peserta-tbody .p-satuan').forEach(inp => { inp.value = val; });
+    showToast('Nominal satuan diterapkan ke semua peserta kelompok.', 'success');
+  });
+  document.getElementById('input-grp-sk-files').addEventListener('change', e => handleSkFileUpload(e.target.files, 'grp-sk'));
+  document.getElementById('btn-dl-peserta-template').addEventListener('click', downloadGroupPesertaTemplate);
+  document.getElementById('input-grp-peserta-excel').addEventListener('change', e => handleGroupPesertaExcelUpload(e.target.files[0]));
+
+  document.getElementById('group-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const group = {
+      id: document.getElementById('grp-id').value || '',
+      unitKerja: (STATE.user && STATE.user.role === 'admin')
+        ? document.getElementById('grp-unit-kerja').value
+        : (STATE.user ? STATE.user.unitKerja : ''),
+      judulSk: document.getElementById('grp-judul-sk').value.trim(),
+      nomorSk: document.getElementById('grp-nomor-sk').value.trim(),
+      tanggalSk: normalizeIsoDate(document.getElementById('grp-tanggal-sk').value),
+      tahun: (normalizeIsoDate(document.getElementById('grp-tanggal-sk').value) || '').slice(0, 4) || STATE.selectedYear,
+      nominalDefault: parseNumberFormatted(document.getElementById('grp-nominal-default').value),
+      namaPpk: document.getElementById('grp-nama-ppk').value.trim(),
+      nipPpk: document.getElementById('grp-nip-ppk').value.trim(),
+      namaBendahara: document.getElementById('grp-nama-bendahara').value.trim(),
+      nipBendahara: document.getElementById('grp-nip-bendahara').value.trim(),
+      skFiles: STATE.grpSkMedia.map(m => ({ fileId: m.fileId, name: m.name })),
+      peserta: collectPesertaFromTbody('grp-peserta-tbody'),
+      sharedUnits: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('grp-share-units') : [],
+      sharedUsers: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('grp-share-users') : []
+    };
+    setLoading(true, 'Menyimpan Kelompok Laporan...');
+    try {
+      const res = await apiCall('saveGroup', { group });
+      const returnToDaftar = STATE.editGroupReturnTo === 'daftar-laporan';
+      const prevDetailKey = STATE.selectedReportGroupKey;
+      STATE.editGroupReturnTo = null;
+      const saveBtn = document.getElementById('btn-save-group');
+      if (saveBtn) saveBtn.textContent = '💾 Simpan Kelompok & Lanjut Isi Kegiatan ➜';
+
+      showToast(res.message, 'success');
+      await loadGroupsList(true);
+
+      if (returnToDaftar) {
+        if (prevDetailKey) {
+          switchView('daftar-laporan', { skipRoute: true });
+          window.openReportGroupDetail(prevDetailKey, true);
+        } else {
+          switchView('daftar-laporan');
+        }
+      } else {
+        await activateGroupWorkspace(res.group);
+      }
+    } catch (err) {} finally {
+      setLoading(false);
+    }
+  });
+
   // Tahap 2: Workspace Kegiatan & Smart Excel Import
   document.getElementById('btn-back-to-groups').addEventListener('click', () => {
     STATE.pendingExcelImport = [];
@@ -6919,14 +6980,6 @@ document.addEventListener('DOMContentLoaded', () => {
     STATE.selectedReportIds.clear();
     renderReportsTable();
   });
-   document.getElementById('btn-bulk-clear').addEventListener('click', () => {
-    STATE.selectedReportIds.clear();
-    renderReportsTable();
-  });
-  document.getElementById('btn-bulk-print-laporan').addEventListener('click', handleBulkPrintLaporanPdf);
-  document.getElementById('btn-bulk-print-hadir').addEventListener('click', handleBulkPrintAttendancePdf);
-  document.getElementById('btn-bulk-print-bayar').addEventListener('click', handleBulkPrintPayrollPdf);
-  document.getElementById('btn-bulk-remove-sk').addEventListener('click', handleBulkRemoveSkReports);
   document.getElementById('btn-bulk-print-laporan').addEventListener('click', handleBulkPrintLaporanPdf);
   document.getElementById('btn-bulk-print-hadir').addEventListener('click', handleBulkPrintAttendancePdf);
   document.getElementById('btn-bulk-print-bayar').addEventListener('click', handleBulkPrintPayrollPdf);
