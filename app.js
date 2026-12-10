@@ -2674,12 +2674,12 @@ function createCustomSectionElement(sec = {}) {
   const embedsList = wrap.querySelector('.section-embeds-list');
 
   let tableInitialized = false;
-  const ensureTableReady = () => {
-    if (!tableInitialized) {
-      initTableEditorInSection(wrap, tbl);
-      tableInitialized = true;
-    }
-  };
+const ensureTableReady = () => {
+  if (!tableInitialized) {
+    initTableEditorInSection(tBody, tbl);
+    tableInitialized = true;
+  }
+};
 
   const syncPlacements = () => refreshSectionEmbedPlacementOptions(wrap);
 
@@ -2691,9 +2691,9 @@ function createCustomSectionElement(sec = {}) {
     tBody.classList.toggle('hidden', t !== 'table');
     dBody.classList.toggle('hidden', t !== 'diagram');
     if (t === 'table') ensureTableReady();
-    if (t === 'diagram') renderSectionFlowchartPreview(wrap);
-    syncPlacements();
-  };
+  if (t === 'diagram') renderSectionFlowchartPreview(dBody);
+  syncPlacements();
+};
 
   titleInp.addEventListener('input', () => {
     titlePrev.textContent = stripFormatMarkers(titleInp.value.trim()) || 'Bagian Tambahan Baru';
@@ -2712,10 +2712,10 @@ function createCustomSectionElement(sec = {}) {
   lBox.addEventListener('click', (e) => { if (e.target.classList.contains('btn-del')) setTimeout(syncPlacements, 0); });
   bBox.addEventListener('click', (e) => { if (e.target.classList.contains('btn-del')) setTimeout(syncPlacements, 0); });
 
-  wrap.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(wrap));
-  wrap.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(wrap));
-  wrap.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(wrap));
-  wrap.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => renderSectionFlowchartPreview(wrap));
+ dBody.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(dBody));
+dBody.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(dBody));
+dBody.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(dBody));
+dBody.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => renderSectionFlowchartPreview(dBody));
   wrap.querySelector('.btn-del-custom-sec').onclick = () => {
     wrap.remove();
     refreshAllBabSectionLetters();
@@ -2739,8 +2739,8 @@ function createCustomSectionElement(sec = {}) {
   if (stype === 'table') ensureTableReady();
   const diagArr = Array.isArray(sec.diagramItems) ? sec.diagramItems : (stype === 'diagram' && Array.isArray(sec.items) ? sec.items : []);
   if (diagArr.length) {
-    diagArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(wrap)));
-  }
+  diagArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(dBody)));
+}
   if (Array.isArray(sec.embeds) && sec.embeds.length) {
     sec.embeds.forEach(emb => embedsList.appendChild(createEmbedCardElement(wrap, emb)));
   }
@@ -4260,7 +4260,13 @@ function buildFlowchartSVG(items, layout = 'vertical', meta = {}) {
 
 window.renderFlowchartPreview = function () {
   document.querySelectorAll('#report-form .bab-sub-item').forEach(el => {
-    if (el.querySelector('.cs-type')?.value === 'diagram') renderSectionFlowchartPreview(el);
+    if (el.querySelector('.cs-type')?.value === 'diagram') {
+      const dBody = el.querySelector('.cs-body-diagram');
+      if (dBody) renderSectionFlowchartPreview(dBody);
+    }
+    el.querySelectorAll('.embed-card[data-embed-kind="diagram"]').forEach(card => {
+      renderSectionFlowchartPreview(card);
+    });
   });
 };
 
