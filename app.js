@@ -43,6 +43,7 @@ const STATE = {
   lockModalReport: null,
   shareModalIds: [],
   shareTargetsData: null,
+   lastFocusedField: null,
   idleInterval: null,
   isSyncingRoute: false,
   lastHandledHash: ''
@@ -442,6 +443,208 @@ function drawJustifiedBlock(doc, text, x, startY, maxWidth, lineHeight) {
     y += lineHeight;
   });
   return y;
+}
+
+// ==================== RICH TEXT INLINE (BOLD & ITALIC) ====================
+function parseFormattedRuns(text, baseBold = false, baseItalic = false) {
+  const str = String(text ?? '');
+  if (!str) return [];
+  const regex = /(\*\*\*[\s\S]+?\*\*\*|\*\*[\s\S]+?\*\*|\*[^*\n]+?\*)/g;
+  const runs = [];
+  let lastIdx = 0;
+  let m;
+  while ((m = regex.exec(str)) !== null) {
+    if (m.index > lastIdx) {
+      runs.push({ text: str.slice(lastIdx, m.index), bold: baseBold, italic: baseItalic });
+    }
+    const tok = m[0];
+    if (tok.startsWith('***') && tok.endsWith('***') && tok.length > 6) {
+      runs.push({ text: tok.slice(3, -3), bold: true, italic: true });
+    } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      runs.push({ text: tok.slice(2, -2), bold: true, italic: baseItalic });
+    } else if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+      runs.push({ text: tok.slice(1, -1), bold: baseBold, italic: true });
+    } else {
+      runs.push({ text: tok, bold: baseBold, italic: baseItalic });
+    }
+    lastIdx = regex.lastIndex;
+  }
+  if (lastIdx < str.length) {
+    runs.push({ text: str.slice(lastIdx), bold: baseBold, italic: baseItalic });
+  }
+  return runs;
+}
+
+function stripFormatMarkers(text) {
+  return parseFormattedRuns(text, false, false).map(r => r.text).join('');
+}
+
+function hasInlineFormatting(text) {
+  return /(\*\*\*[\s\S]+?\*\*\*|\*\*[\s\S]+?\*\*|\*[^*\n]+?\*)/.test(String(text || ''));
+}
+
+function getJsPdfFontStyle(bold, italic) {
+  if (bold && italic) return 'bolditalic';
+  if (bold) return 'bold';
+  if (italic) return 'italic';
+  return 'normal';
+}
+
+function tokenizeRichWords(text, baseBold = false, baseItalic = false) {
+  const runs = parseFormattedRuns(text, baseBold, baseItalic);
+  const words = [];
+  let curParts = [];
+  runs.forEach(run => {
+    const pieces = run.text.split(/(\s+)/);
+    pieces.forEach(p => {
+      if (!p) return;
+      if (/^\s+$/.test(p)) {
+        if (curParts.length) { words.push(curParts); curParts = []; }
+      } else {
+        curParts.push({ text: p, bold: run.bold, italic: run.italic });
+      }
+    });
+  });
+  if (curParts.length) words.push(curParts);
+  return words;
+}
+
+function measureRichWord(doc, wordParts, fontFamily = 'times') {
+  let w = 0;
+  for (const p of wordParts) {
+    doc.setFont(fontFamily, getJsPdfFontStyle(p.bold, p.italic));
+    w += doc.getTextWidth(p.text);
+  }
+  return w;
+}
+
+function wrapRichParagraphLines(doc, text, firstLineW, otherLineW, baseBold = false, baseItalic = false, fontFamily = 'times') {
+  const words = tokenizeRichWords(text, baseBold, baseItalic);
+  if (!words.length) return [];
+  doc.setFont(fontFamily, getJsPdfFontStyle(baseBold, baseItalic));
+  const spaceW = Math.max(doc.getTextWidth(' '), 1.15);
+  const lines = [];
+  let curLine = [];
+  let curW = 0;
+  let maxW = firstLineW - 1.5;
+
+  for (const word of words) {
+    const ww = measureRichWord(doc, word, fontFamily);
+    const nextW = curLine.length ? (curW + spaceW + ww) : ww;
+    if (nextW <= maxW) {
+      curLine.push(word);
+      curW = nextW;
+    } else if (curLine.length) {
+      lines.push(curLine);
+      curLine = [word];
+      curW = ww;
+      maxW = otherLineW - 1.5;
+    } else {
+      curLine = [word];
+      curW = ww;
+    }
+  }
+  if (curLine.length) lines.push(curLine);
+  return lines;
+}
+
+function drawRichLine(doc, lineWords, x, y, maxWidth, justify = false, align = 'left', fontFamily = 'times') {
+  if (!lineWords || !lineWords.length) return;
+  doc.setFont(fontFamily, 'normal');
+  const normalSpace = Math.max(doc.getTextWidth(' '), 1.15);
+  const wordWidths = lineWords.map(w => measureRichWord(doc, w, fontFamily));
+  const totalWordsW = wordWidths.reduce((a, b) => a + b, 0);
+
+  let gap = normalSpace;
+  let cx = x;
+  if (justify && lineWords.length > 1) {
+    const calcGap = (maxWidth - totalWordsW) / (lineWords.length - 1);
+    if (calcGap >= normalSpace && calcGap <= 12) gap = calcGap;
+  } else {
+    const totalLineW = totalWordsW + Math.max(0, lineWords.length - 1) * normalSpace;
+    if (align === 'center') cx = x + (maxWidth - totalLineW) / 2;
+    else if (align === 'right') cx = x + (maxWidth - totalLineW);
+  }
+
+  for (let wi = 0; wi < lineWords.length; wi++) {
+    for (const part of lineWords[wi]) {
+      doc.setFont(fontFamily, getJsPdfFontStyle(part.bold, part.italic));
+      doc.text(part.text, cx, y);
+      cx += doc.getTextWidth(part.text);
+    }
+    if (wi < lineWords.length - 1) cx += gap;
+  }
+}
+
+function buildDocxTextRuns(text, opts = {}) {
+  const { TextRun } = window.docx;
+  const runs = parseFormattedRuns(text, !!opts.bold, !!opts.italic);
+  if (!runs.length) return [new TextRun({ text: '', bold: !!opts.bold, italics: !!opts.italic, size: opts.size || 24, font: 'Times New Roman' })];
+  return runs.map(r => new TextRun({
+    text: r.text,
+    bold: r.bold,
+    italics: r.italic,
+    size: opts.size || 24,
+    font: 'Times New Roman'
+  }));
+}
+
+function toExcelRichText(text, baseBold = false, baseItalic = false) {
+  const str = String(text ?? '');
+  if (!hasInlineFormatting(str)) return str;
+  const runs = parseFormattedRuns(str, baseBold, baseItalic);
+  return {
+    richText: runs.map(r => ({
+      text: r.text,
+      font: { bold: r.bold, italic: r.italic }
+    }))
+  };
+}
+
+function applyInlineFormat(kind) {
+  const el = (document.activeElement && document.activeElement.closest('#report-form') && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName))
+    ? document.activeElement
+    : STATE.lastFocusedField;
+  if (!el || el.readOnly || el.disabled || (el.tagName === 'INPUT' && el.type !== 'text')) {
+    return showToast('Klik atau blok teks pada kolom isian laporan terlebih dahulu.', 'warn');
+  }
+  const marker = kind === 'bold' ? '**' : '*';
+  const val = el.value || '';
+  const start = el.selectionStart ?? val.length;
+  const end = el.selectionEnd ?? val.length;
+  const selected = val.slice(start, end);
+
+  let nextVal = val;
+  let selStart = start;
+  let selEnd = end;
+
+  if (!selected) {
+    const placeholder = kind === 'bold' ? 'teks tebal' : 'teks miring';
+    nextVal = val.slice(0, start) + marker + placeholder + marker + val.slice(end);
+    selStart = start + marker.length;
+    selEnd = selStart + placeholder.length;
+  } else {
+    const isAlreadyWrapped =
+      kind === 'bold'
+        ? (selected.startsWith('**') && selected.endsWith('**') && selected.length > 4)
+        : (selected.startsWith('*') && selected.endsWith('*') && !selected.startsWith('**') && selected.length > 2);
+
+    if (isAlreadyWrapped) {
+      const inner = selected.slice(marker.length, -marker.length);
+      nextVal = val.slice(0, start) + inner + val.slice(end);
+      selStart = start;
+      selEnd = start + inner.length;
+    } else {
+      nextVal = val.slice(0, start) + marker + selected + marker + val.slice(end);
+      selStart = start + marker.length;
+      selEnd = selStart + selected.length;
+    }
+  }
+
+  el.value = nextVal;
+  el.focus();
+  el.setSelectionRange(selStart, selEnd);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 // ==================== DYNAMIC TAB TITLE & URL ROUTER ====================
@@ -1684,7 +1887,37 @@ window.addSectionBlock = function (containerId, item = {}) {
   renumberList(containerId);
 };
 
-// ==================== BAGIAN DINAMIS, REORDER (↑/↓), & BAB TAMBAHAN ====================
+// ==================== BAGIAN DINAMIS 5-FORMAT (PARAGRAF, POIN, SUBBAGIAN, TABEL, DIAGRAM) ====================
+const DEFAULT_BAB_TITLES = {
+  '1': 'PENDAHULUAN',
+  '2': 'PELAKSANAAN KEGIATAN',
+  '3': 'HASIL PELAKSANAAN KEGIATAN',
+  '4': 'PENUTUP'
+};
+
+const DEFAULT_BAB_SECTIONS_DEF = {
+  '1': [
+    { id: 'latar', title: 'Latar Belakang', type: 'paragraphs', placeholder: 'Tulis paragraf latar belakang kegiatan (pisahkan antar paragraf dengan Enter)...' },
+    { id: 'dasar', title: 'Dasar Kegiatan', type: 'list', introPlaceholder: 'Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini didasarkan pada :' },
+    { id: 'tujuan', title: 'Tujuan Kegiatan', type: 'list', introPlaceholder: 'Kalimat pengantar (opsional), mis: Pelaksanaan kegiatan ini bertujuan untuk :' },
+    { id: 'manfaat', title: 'Manfaat Kegiatan', type: 'list', introPlaceholder: 'Kalimat pengantar (opsional), mis: Kegiatan ini memberikan manfaat utama sebagai berikut :' }
+  ],
+  '2': [
+    { id: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', introPlaceholder: 'Kalimat pengantar (opsional)...' },
+    { id: 'waktu', title: 'Waktu dan Tempat Pelaksanaan', type: 'waktu' },
+    { id: 'diagram', title: 'Diagram Alur', type: 'diagram' }
+  ],
+  '3': [
+    { id: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', introPlaceholder: 'Kalimat pengantar (opsional)...' },
+    { id: 'konseptual', title: 'Konseptual', type: 'blocks', introPlaceholder: 'Kalimat pengantar (opsional)...' },
+    { id: 'hasil', title: 'Hasil Kegiatan', type: 'blocks', introPlaceholder: 'Kalimat pengantar (opsional)...' }
+  ],
+  '4': [
+    { id: 'kesimpulan', title: 'Kesimpulan', type: 'paragraphs', placeholder: 'Tulis paragraf kesimpulan kegiatan...' },
+    { id: 'rekomendasi', title: 'Rekomendasi Kebijakan', type: 'list', introPlaceholder: 'Kalimat pengantar (opsional)...' }
+  ]
+};
+
 const DEFAULT_BAB_ORDER = {
   '1': ['latar', 'dasar', 'tujuan', 'manfaat'],
   '2': ['sasaran', 'waktu', 'diagram'],
@@ -1798,17 +2031,203 @@ function appendBlockRowToEl(box, item = {}) {
   renum();
 }
 
+// ===== BUILDER TABEL INTERAKTIF PER BAGIAN =====
+function initTableEditorInSection(wrap, tblData = {}) {
+  const thead = wrap.querySelector('.cs-tbl-thead');
+  const tbody = wrap.querySelector('.cs-tbl-tbody');
+  const colInp = wrap.querySelector('.cs-tbl-cols-num');
+  const rowInp = wrap.querySelector('.cs-tbl-rows-num');
+
+  let headers = Array.isArray(tblData.headers) && tblData.headers.length
+    ? tblData.headers.map(h => String(h ?? ''))
+    : ['No', 'Tahapan / Uraian', 'Keterangan'];
+  let rows = Array.isArray(tblData.rows) && tblData.rows.length
+    ? tblData.rows.map(r => (Array.isArray(r) ? r.map(c => String(c ?? '')) : []))
+    : [['1', '', ''], ['2', '', '']];
+
+  const syncFromDom = () => {
+    const hInputs = Array.from(thead.querySelectorAll('.cs-tbl-h-inp'));
+    if (hInputs.length) headers = hInputs.map(i => i.value);
+    const bodyTrs = Array.from(tbody.querySelectorAll('tr'));
+    if (bodyTrs.length) {
+      rows = bodyTrs.map(tr => Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value));
+    }
+  };
+
+  const renderGrid = () => {
+    const numCols = Math.max(1, headers.length);
+    rows = rows.map(r => {
+      const copy = r.slice(0, numCols);
+      while (copy.length < numCols) copy.push('');
+      return copy;
+    });
+    if (colInp) colInp.value = numCols;
+    if (rowInp) rowInp.value = rows.length;
+
+    thead.innerHTML = '';
+    const hTr = document.createElement('tr');
+    headers.forEach((h, ci) => {
+      const th = document.createElement('th');
+      th.innerHTML = `
+        <div class="tbl-head-wrap">
+          <input type="text" class="cs-tbl-h-inp" placeholder="Judul Kolom ${ci + 1}" value="${escapeHtml(h)}">
+          ${numCols > 1 ? `<button type="button" class="btn-xs btn-del cs-tbl-del-col" data-ci="${ci}" title="Hapus Kolom">✕</button>` : ''}
+        </div>
+      `;
+      hTr.appendChild(th);
+    });
+    const actTh = document.createElement('th');
+    actTh.style.width = '42px';
+    actTh.textContent = '';
+    hTr.appendChild(actTh);
+    thead.appendChild(hTr);
+
+    tbody.innerHTML = '';
+    rows.forEach((r, ri) => {
+      const tr = document.createElement('tr');
+      r.forEach((cellVal, ci) => {
+        const td = document.createElement('td');
+        td.innerHTML = `<textarea class="cs-tbl-c-inp" rows="2" placeholder="Isi baris ${ri + 1}, kol ${ci + 1}...">${escapeHtml(cellVal)}</textarea>`;
+        tr.appendChild(td);
+      });
+      const delTd = document.createElement('td');
+      delTd.className = 'center';
+      delTd.innerHTML = `<button type="button" class="btn-xs btn-del cs-tbl-del-row" data-ri="${ri}" title="Hapus Baris">✕</button>`;
+      tr.appendChild(delTd);
+      tbody.appendChild(tr);
+    });
+
+    thead.querySelectorAll('.cs-tbl-del-col').forEach(btn => {
+      btn.onclick = () => {
+        syncFromDom();
+        if (headers.length <= 1) return;
+        const ci = Number(btn.dataset.ci);
+        headers.splice(ci, 1);
+        rows.forEach(r => r.splice(ci, 1));
+        renderGrid();
+      };
+    });
+    tbody.querySelectorAll('.cs-tbl-del-row').forEach(btn => {
+      btn.onclick = () => {
+        syncFromDom();
+        if (rows.length <= 1) return;
+        rows.splice(Number(btn.dataset.ri), 1);
+        renderGrid();
+      };
+    });
+  };
+
+  wrap.querySelector('.btn-tbl-apply-size').onclick = () => {
+    syncFromDom();
+    const targetCols = Math.min(15, Math.max(1, Number(colInp.value || 1)));
+    const targetRows = Math.min(100, Math.max(1, Number(rowInp.value || 1)));
+    while (headers.length < targetCols) headers.push(`Kolom ${headers.length + 1}`);
+    if (headers.length > targetCols) headers = headers.slice(0, targetCols);
+    while (rows.length < targetRows) rows.push(Array(targetCols).fill(''));
+    if (rows.length > targetRows) rows = rows.slice(0, targetRows);
+    renderGrid();
+  };
+  wrap.querySelector('.btn-tbl-add-col').onclick = () => {
+    syncFromDom();
+    headers.push(`Kolom ${headers.length + 1}`);
+    rows.forEach(r => r.push(''));
+    renderGrid();
+  };
+  wrap.querySelector('.btn-tbl-add-row').onclick = () => {
+    syncFromDom();
+    rows.push(Array(headers.length).fill(''));
+    renderGrid();
+  };
+
+  renderGrid();
+}
+
+// ===== BUILDER DIAGRAM INTERAKTIF PER BAGIAN =====
+function appendDiagramRowToEl(box, item = {}, onUpdate = null) {
+  const row = document.createElement('div');
+  row.className = 'dyn-row dyn-row-col';
+  const arrowVal = item.arrow || 'down';
+  row.innerHTML = `
+    <div class="dyn-row-head">
+      <span class="dyn-num"></span>
+      <input type="text" class="d-judul" placeholder="Judul Tahap (mis: Survei Arsip)" value="${escapeHtml(item.judul || '')}">
+      <select class="d-arrow" style="max-width:205px;">
+        <option value="down" ${arrowVal === 'down' ? 'selected' : ''}>Panah ke Bawah (↓)</option>
+        <option value="right" ${arrowVal === 'right' ? 'selected' : ''}>Panah ke Kanan (→)</option>
+        <option value="left" ${arrowVal === 'left' ? 'selected' : ''}>Panah ke Kiri (←)</option>
+        <option value="both" ${arrowVal === 'both' ? 'selected' : ''}>Panah Dua Arah (↕)</option>
+        <option value="dashed" ${arrowVal === 'dashed' ? 'selected' : ''}>Panah Putus-Putus (⇣)</option>
+        <option value="none" ${arrowVal === 'none' ? 'selected' : ''}>Tanpa Panah (Selesai)</option>
+      </select>
+      <button type="button" class="btn-del" title="Hapus">✕</button>
+    </div>
+    <div style="width:100%;padding-left:26px;">
+      <textarea class="d-desc" rows="2" placeholder="Deskripsi singkat tahap ini (opsional)...">${escapeHtml(item.deskripsi || '')}</textarea>
+    </div>
+  `;
+  const renum = () => {
+    box.querySelectorAll(':scope > .dyn-row').forEach((r, i) => {
+      const n = r.querySelector('.dyn-num');
+      if (n) n.textContent = (i + 1) + '.';
+    });
+  };
+  const triggerUpd = () => { if (onUpdate) onUpdate(); };
+  row.querySelector('.d-judul').addEventListener('input', triggerUpd);
+  row.querySelector('.d-desc').addEventListener('input', triggerUpd);
+  row.querySelector('.d-arrow').addEventListener('change', triggerUpd);
+  row.querySelector('.btn-del').onclick = () => { row.remove(); renum(); triggerUpd(); };
+  box.appendChild(row);
+  renum();
+  triggerUpd();
+}
+
+function readDiagramFromSectionEl(wrap) {
+  const layout = wrap.querySelector('.cs-diag-layout')?.value || 'vertical';
+  const items = [];
+  wrap.querySelectorAll('.cs-diag-box > .dyn-row').forEach(r => {
+    const judul = r.querySelector('.d-judul')?.value.trim() || '';
+    const deskripsi = r.querySelector('.d-desc')?.value.trim() || '';
+    const arrow = r.querySelector('.d-arrow')?.value || 'down';
+    if (judul || deskripsi) items.push({ judul, deskripsi, arrow });
+  });
+  const diagramMeta = {
+    rightBoxText: wrap.querySelector('.cs-diag-right-box')?.value.trim() || '',
+    bottomCaption: wrap.querySelector('.cs-diag-bottom-cap')?.value.trim() || ''
+  };
+  return { layout, items, diagramMeta };
+}
+
+function renderSectionFlowchartPreview(wrap) {
+  const prevBox = wrap.querySelector('.cs-diag-preview');
+  if (!prevBox) return;
+  const { layout, items, diagramMeta } = readDiagramFromSectionEl(wrap);
+  const branchOpts = wrap.querySelector('.diag-branch-opts');
+  if (branchOpts) branchOpts.classList.toggle('hidden', layout !== 'grouped_branch');
+  if (!items.length) {
+    prevBox.classList.add('hidden');
+    prevBox.innerHTML = '';
+    return;
+  }
+  const svgObj = buildFlowchartSVG(items, layout, diagramMeta);
+  prevBox.innerHTML = svgObj ? svgObj.svg : '';
+  prevBox.classList.toggle('hidden', !svgObj);
+}
+
 function createCustomSectionElement(sec = {}) {
   const sid = sec.id || ('cs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
-  const stype = ['paragraphs', 'list', 'blocks'].includes(sec.type) ? sec.type : 'paragraphs';
+  const stype = ['paragraphs', 'list', 'blocks', 'table', 'diagram'].includes(sec.type) ? sec.type : 'paragraphs';
+  const isStd = !!sec.isStandard;
+  const tbl = sec.tableData || {};
+  const dMeta = sec.diagramMeta || {};
+  const dLayout = sec.layout || 'vertical';
 
   const wrap = document.createElement('div');
-  wrap.className = 'bab-sub-item custom-sub-item';
+  wrap.className = 'bab-sub-item' + (isStd ? '' : ' custom-sub-item');
   wrap.dataset.subKey = sid;
   wrap.innerHTML = `
     <div class="bab-sub-toolbar">
       <div class="bab-sub-title-wrap">
-        <span class="bab-sub-letter">E.</span>
+        <span class="bab-sub-letter">A.</span>
         <strong class="cs-head-preview">${escapeHtml(sec.title || 'Bagian Tambahan Baru')}</strong>
       </div>
       <div class="inline-controls">
@@ -1820,7 +2239,7 @@ function createCustomSectionElement(sec = {}) {
     <div class="custom-sub-meta">
       <div>
         <small class="muted"><b>Judul Bagian / Poin *</b></small>
-        <input type="text" class="cs-title" placeholder="Contoh: Ruang Lingkup / Kendala / Tindak Lanjut" value="${escapeHtml(sec.title || '')}">
+        <input type="text" class="cs-title" placeholder="Contoh: Latar Belakang / Ruang Lingkup / Alur Kegiatan" value="${escapeHtml(sec.title || '')}">
       </div>
       <div>
         <small class="muted"><b>Format Isi</b></small>
@@ -1828,25 +2247,83 @@ function createCustomSectionElement(sec = {}) {
           <option value="paragraphs" ${stype === 'paragraphs' ? 'selected' : ''}>Paragraf Narasi</option>
           <option value="list" ${stype === 'list' ? 'selected' : ''}>Daftar Poin Bernomor (1, 2, 3)</option>
           <option value="blocks" ${stype === 'blocks' ? 'selected' : ''}>Judul Sub-Bagian &amp; Sub-Poin</option>
+          <option value="table" ${stype === 'table' ? 'selected' : ''}>Tabel (Kolom &amp; Baris Bebas)</option>
+          <option value="diagram" ${stype === 'diagram' ? 'selected' : ''}>Diagram Alur Otomatis</option>
         </select>
       </div>
     </div>
+
+    <!-- 1. PARAGRAF NARASI -->
     <div class="cs-body-paragraphs">
-      <textarea class="cs-text" rows="4" placeholder="Tulis paragraf uraian (pisahkan antar paragraf dengan Enter)...">${escapeHtml(sec.text || '')}</textarea>
+      <textarea class="cs-text" rows="4" placeholder="${escapeHtml(sec.placeholder || 'Tulis paragraf uraian (pisahkan antar paragraf dengan Enter)...')}">${escapeHtml(sec.text || '')}</textarea>
     </div>
+
+    <!-- 2. DAFTAR POIN BERNOMOR -->
     <div class="cs-body-list hidden">
-      <input type="text" class="intro-input cs-list-intro" placeholder="Kalimat pengantar (opsional)..." value="${escapeHtml(sec.type === 'list' ? (sec.intro || '') : '')}">
+      <input type="text" class="intro-input cs-list-intro" placeholder="${escapeHtml(sec.introPlaceholder || 'Kalimat pengantar (opsional)...')}" value="${escapeHtml(stype === 'list' ? (sec.intro || '') : '')}">
       <div class="dynamic-list cs-list-box"></div>
       <div style="margin-top:8px;">
         <button type="button" class="btn btn-xs btn-secondary btn-cs-add-point">+ Tambah Poin</button>
       </div>
     </div>
+
+    <!-- 3. SUB-BAGIAN & SUB-POIN -->
     <div class="cs-body-blocks hidden">
-      <input type="text" class="intro-input cs-blocks-intro" placeholder="Kalimat pengantar (opsional)..." value="${escapeHtml(sec.type === 'blocks' ? (sec.intro || '') : '')}">
+      <input type="text" class="intro-input cs-blocks-intro" placeholder="${escapeHtml(sec.introPlaceholder || 'Kalimat pengantar (opsional)...')}" value="${escapeHtml(stype === 'blocks' ? (sec.intro || '') : '')}">
       <div class="dynamic-list cs-blocks-box"></div>
       <div style="margin-top:8px;">
         <button type="button" class="btn btn-xs btn-secondary btn-cs-add-block">+ Tambah Sub-Bagian</button>
       </div>
+    </div>
+
+    <!-- 4. TABEL -->
+    <div class="cs-body-table hidden">
+      <textarea class="intro-input cs-tbl-intro" rows="2" placeholder="Teks pengantar di atas tabel (opsional)...">${escapeHtml(tbl.intro || (stype === 'table' ? (sec.intro || '') : ''))}</textarea>
+      <input type="text" class="intro-input cs-tbl-caption" placeholder="Judul Tabel (opsional), mis: Tabel 1.1 Alur Kegiatan" value="${escapeHtml(tbl.caption || '')}">
+      <div class="tbl-builder-controls">
+        <div class="inline-controls">
+          <small><b>Kolom:</b></small>
+          <input type="number" class="cs-tbl-cols-num" min="1" max="15" value="3" style="width:62px;padding:4px 7px;">
+          <small><b>Baris:</b></small>
+          <input type="number" class="cs-tbl-rows-num" min="1" max="100" value="2" style="width:66px;padding:4px 7px;">
+          <button type="button" class="btn btn-xs btn-primary btn-tbl-apply-size">Terapkan Ukuran</button>
+        </div>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-xs btn-secondary btn-tbl-add-col">+ Kolom</button>
+          <button type="button" class="btn btn-xs btn-secondary btn-tbl-add-row">+ Baris</button>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table compact-table tbl-editor-table">
+          <thead class="cs-tbl-thead"></thead>
+          <tbody class="cs-tbl-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 5. DIAGRAM ALUR -->
+    <div class="cs-body-diagram hidden">
+      <textarea class="intro-input cs-diag-intro" rows="2" placeholder="Teks pengantar di atas diagram (opsional)...">${escapeHtml(stype === 'diagram' ? (sec.intro || '') : '')}</textarea>
+      <div class="inline-controls" style="margin-bottom:10px;">
+        <select class="cs-diag-layout" style="width:auto;">
+          <option value="vertical" ${dLayout === 'vertical' ? 'selected' : ''}>Tata Letak: Vertikal (Atas ke Bawah)</option>
+          <option value="zigzag" ${dLayout === 'zigzag' ? 'selected' : ''}>Tata Letak: 2 Kolom Alur Ular (Zig-Zag)</option>
+          <option value="grouped_branch" ${dLayout === 'grouped_branch' ? 'selected' : ''}>Tata Letak: Bingkai Putus-Putus + Tujuan Kanan (Model Bagan)</option>
+        </select>
+        <button type="button" class="btn btn-xs btn-secondary btn-cs-add-diag">+ Tambah Tahap</button>
+      </div>
+      <div class="diag-branch-opts ${dLayout === 'grouped_branch' ? '' : 'hidden'}">
+        <div>
+          <small class="muted"><b>Kotak Tujuan Samping Kanan (Opsional)</b></small>
+          <input type="text" class="cs-diag-right-box" placeholder="Mis: UPT Kearsipan" value="${escapeHtml(dMeta.rightBoxText || '')}">
+        </div>
+        <div>
+          <small class="muted"><b>Keterangan Kotak Putus-Putus Bawah (Opsional)</b></small>
+          <input type="text" class="cs-diag-bottom-cap" placeholder="Mis: Tahapan penyusutan arsip di bagian umum" value="${escapeHtml(dMeta.bottomCaption || '')}">
+        </div>
+      </div>
+      <div class="dynamic-list cs-diag-box"></div>
+      <div class="flowchart-preview cs-diag-preview hidden"></div>
     </div>
   `;
 
@@ -1856,35 +2333,58 @@ function createCustomSectionElement(sec = {}) {
   const pBody = wrap.querySelector('.cs-body-paragraphs');
   const lBody = wrap.querySelector('.cs-body-list');
   const bBody = wrap.querySelector('.cs-body-blocks');
+  const tBody = wrap.querySelector('.cs-body-table');
+  const dBody = wrap.querySelector('.cs-body-diagram');
   const lBox = wrap.querySelector('.cs-list-box');
   const bBox = wrap.querySelector('.cs-blocks-box');
+  const dBox = wrap.querySelector('.cs-diag-box');
+
+  let tableInitialized = false;
+  const ensureTableReady = () => {
+    if (!tableInitialized) {
+      initTableEditorInSection(wrap, tbl);
+      tableInitialized = true;
+    }
+  };
 
   const syncTypeView = () => {
     const t = typeSel.value;
     pBody.classList.toggle('hidden', t !== 'paragraphs');
     lBody.classList.toggle('hidden', t !== 'list');
     bBody.classList.toggle('hidden', t !== 'blocks');
-    if (t === 'list' && !lBox.children.length) appendSimpleRowToEl(lBox, 'Tulis poin...');
-    if (t === 'blocks' && !bBox.children.length) appendBlockRowToEl(bBox, {});
+    tBody.classList.toggle('hidden', t !== 'table');
+    dBody.classList.toggle('hidden', t !== 'diagram');
+    if (t === 'table') ensureTableReady();
+    if (t === 'diagram') renderSectionFlowchartPreview(wrap);
   };
 
   titleInp.addEventListener('input', () => {
-    titlePrev.textContent = titleInp.value.trim() || 'Bagian Tambahan Baru';
+    titlePrev.textContent = stripFormatMarkers(titleInp.value.trim()) || 'Bagian Tambahan Baru';
   });
   typeSel.addEventListener('change', syncTypeView);
   wrap.querySelector('.btn-cs-add-point').onclick = () => appendSimpleRowToEl(lBox, 'Tulis poin...');
   wrap.querySelector('.btn-cs-add-block').onclick = () => appendBlockRowToEl(bBox, {});
+  wrap.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(wrap));
+  wrap.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(wrap));
+  wrap.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(wrap));
+  wrap.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => renderSectionFlowchartPreview(wrap));
   wrap.querySelector('.btn-del-custom-sec').onclick = () => {
     wrap.remove();
     refreshAllBabSectionLetters();
   };
 
-  if (Array.isArray(sec.items) && sec.items.length) {
+  if (Array.isArray(sec.items) && sec.items.length && stype !== 'diagram') {
     sec.items.forEach(it => appendSimpleRowToEl(lBox, 'Tulis poin...', it));
   }
   if (Array.isArray(sec.blocks) && sec.blocks.length) {
     sec.blocks.forEach(bl => appendBlockRowToEl(bBox, bl));
   }
+  if (stype === 'table') ensureTableReady();
+  const diagArr = Array.isArray(sec.diagramItems) ? sec.diagramItems : (stype === 'diagram' && Array.isArray(sec.items) ? sec.items : []);
+  if (diagArr.length) {
+    diagArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(wrap)));
+  }
+
   syncTypeView();
   return wrap;
 }
@@ -1937,14 +2437,21 @@ window.addExtraBabCard = function (bab = {}) {
   refreshAllBabSectionLetters();
 };
 
-function readCustomSectionFromEl(el) {
+function readSectionFromEl(el, includeEmptyIfStandard = false) {
   const id = el.dataset.subKey || ('cs_' + Date.now());
+  if (id === 'waktu') {
+    const title = document.getElementById('rep-waktu-title')?.value.trim() || 'Waktu dan Tempat Pelaksanaan';
+    return { id: 'waktu', title, type: 'waktu' };
+  }
+
   const title = el.querySelector('.cs-title')?.value.trim() || '';
   const type = el.querySelector('.cs-type')?.value || 'paragraphs';
   const text = el.querySelector('.cs-text')?.value.trim() || '';
   const intro = type === 'list'
     ? (el.querySelector('.cs-list-intro')?.value.trim() || '')
-    : (type === 'blocks' ? (el.querySelector('.cs-blocks-intro')?.value.trim() || '') : '');
+    : (type === 'blocks'
+      ? (el.querySelector('.cs-blocks-intro')?.value.trim() || '')
+      : (type === 'diagram' ? (el.querySelector('.cs-diag-intro')?.value.trim() || '') : ''));
 
   const items = [];
   el.querySelectorAll('.cs-list-box > .dyn-row textarea').forEach(t => {
@@ -1959,36 +2466,81 @@ function readCustomSectionFromEl(el) {
     if (judul || subItems.length) blocks.push({ judul, subItems });
   });
 
+  let tableData = null;
+  if (type === 'table') {
+    const headers = Array.from(el.querySelectorAll('.cs-tbl-thead .cs-tbl-h-inp')).map(i => i.value.trim());
+    const rows = Array.from(el.querySelectorAll('.cs-tbl-tbody tr')).map(tr =>
+      Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value.trim())
+    ).filter(r => r.some(c => c !== ''));
+    tableData = {
+      intro: el.querySelector('.cs-tbl-intro')?.value.trim() || '',
+      caption: el.querySelector('.cs-tbl-caption')?.value.trim() || '',
+      headers,
+      rows
+    };
+  }
+
+  let diagramItems = [];
+  let layout = 'vertical';
+  let diagramMeta = { rightBoxText: '', bottomCaption: '' };
+  if (type === 'diagram') {
+    const dObj = readDiagramFromSectionEl(el);
+    layout = dObj.layout;
+    diagramItems = dObj.items;
+    diagramMeta = dObj.diagramMeta;
+  }
+
   const hasContent = (type === 'paragraphs' && !!text)
     || (type === 'list' && items.length > 0)
-    || (type === 'blocks' && blocks.length > 0);
-  if (!title && !hasContent) return null;
-  return { id, title: title || 'Bagian Tambahan', type, text, intro, items, blocks };
+    || (type === 'blocks' && blocks.length > 0)
+    || (type === 'table' && tableData && (tableData.rows.length > 0 || tableData.headers.some(Boolean)))
+    || (type === 'diagram' && diagramItems.length > 0);
+
+  if (!hasContent && !includeEmptyIfStandard) return null;
+  return {
+    id,
+    title: title || 'Bagian Tambahan',
+    type,
+    text,
+    intro,
+    items,
+    blocks,
+    tableData,
+    layout,
+    diagramItems,
+    diagramMeta
+  };
 }
 
 function collectDynamicBabStructure() {
+  const babTitles = {};
   const babSectionOrders = {};
   const customSections = {};
+  const unifiedBabs = [];
 
   ['1', '2', '3', '4'].forEach(b => {
+    const titleVal = document.getElementById(`rep-bab-title-${b}`)?.value.trim() || DEFAULT_BAB_TITLES[b];
+    babTitles[b] = titleVal;
     const list = document.getElementById(`bab-${b}-sections`);
     if (!list) return;
     const order = [];
     const customs = [];
+    const subs = [];
+
     list.querySelectorAll(':scope > .bab-sub-item').forEach(el => {
       const key = el.dataset.subKey;
-      if (el.classList.contains('custom-sub-item')) {
-        const parsed = readCustomSectionFromEl(el);
-        if (parsed) {
-          order.push(parsed.id);
-          customs.push(parsed);
-        }
-      } else if (key) {
-        order.push(key);
+      const isStdKey = (DEFAULT_BAB_ORDER[b] || []).includes(key);
+      const parsed = readSectionFromEl(el, isStdKey);
+      if (parsed) {
+        order.push(parsed.id);
+        subs.push(parsed);
+        if (!isStdKey) customs.push(parsed);
       }
     });
+
     babSectionOrders[b] = order;
     customSections[b] = customs;
+    unifiedBabs.push({ id: b, title: titleVal, subs });
   });
 
   const extraBabs = [];
@@ -1997,53 +2549,122 @@ function collectDynamicBabStructure() {
     const title = card.querySelector('.extra-bab-title')?.value.trim() || '';
     const subs = [];
     card.querySelectorAll('.extra-bab-sections > .bab-sub-item').forEach(el => {
-      const parsed = readCustomSectionFromEl(el);
+      const parsed = readSectionFromEl(el, false);
       if (parsed) subs.push(parsed);
     });
     if (title || subs.length) {
-      extraBabs.push({ id, title: (title || 'BAGIAN TAMBAHAN').toUpperCase(), subs });
+      extraBabs.push({ id, title: title || 'BAGIAN TAMBAHAN', subs });
     }
   });
 
-  return { babSectionOrders, customSections, extraBabs };
+  return { babTitles, babSectionOrders, customSections, unifiedBabs, extraBabs };
+}
+
+function convertLegacyReportToUnifiedBabs(report = {}) {
+  const csMap = (report.customSections && typeof report.customSections === 'object') ? report.customSections : {};
+  const ordMap = (report.babSectionOrders && typeof report.babSectionOrders === 'object') ? report.babSectionOrders : {};
+  const titles = (report.babTitles && typeof report.babTitles === 'object') ? report.babTitles : {};
+
+  const stdData = {
+    '1': {
+      latar: { id: 'latar', title: 'Latar Belakang', type: 'paragraphs', isStandard: true, text: report.latarBelakang || '' },
+      dasar: { id: 'dasar', title: 'Dasar Kegiatan', type: 'list', isStandard: true, intro: report.dasarIntro || '', items: report.dasarKegiatan || [] },
+      tujuan: { id: 'tujuan', title: 'Tujuan Kegiatan', type: 'list', isStandard: true, intro: report.tujuanIntro || '', items: report.tujuanKegiatan || [] },
+      manfaat: { id: 'manfaat', title: 'Manfaat Kegiatan', type: 'list', isStandard: true, intro: report.manfaatIntro || '', items: report.manfaatKegiatan || [] }
+    },
+    '2': {
+      sasaran: { id: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', isStandard: true, intro: report.sasaranIntro || '', items: report.sasaranKegiatan || [] },
+      waktu: { id: 'waktu', title: report.waktuTitle || 'Waktu dan Tempat Pelaksanaan', type: 'waktu', isStandard: true },
+      diagram: { id: 'diagram', title: 'Diagram Alur', type: 'diagram', isStandard: true, layout: report.diagramLayout || 'vertical', diagramItems: report.diagramAlur || [], diagramMeta: report.diagramMeta || {} }
+    },
+    '3': {
+      kegiatan: { id: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', isStandard: true, intro: report.kegiatanIntro || '', blocks: report.kegiatanDilaksanakan || [] },
+      konseptual: { id: 'konseptual', title: 'Konseptual', type: 'blocks', isStandard: true, intro: report.konseptualIntro || '', blocks: report.konseptual || [] },
+      hasil: { id: 'hasil', title: 'Hasil Kegiatan', type: 'blocks', isStandard: true, intro: '', blocks: report.hasilKegiatan || [] }
+    },
+    '4': {
+      kesimpulan: { id: 'kesimpulan', title: 'Kesimpulan', type: 'paragraphs', isStandard: true, text: report.kesimpulan || '' },
+      rekomendasi: { id: 'rekomendasi', title: 'Rekomendasi Kebijakan', type: 'list', isStandard: true, intro: report.rekomendasiIntro || '', items: report.rekomendasiKebijakan || [] }
+    }
+  };
+
+  return ['1', '2', '3', '4'].map(b => {
+    const pool = new Map();
+    Object.keys(stdData[b]).forEach(k => pool.set(k, stdData[b][k]));
+    (Array.isArray(csMap[b]) ? csMap[b] : []).forEach(s => { if (s && s.id) pool.set(s.id, s); });
+
+    const ordered = [];
+    const used = new Set();
+    const order = Array.isArray(ordMap[b]) && ordMap[b].length ? ordMap[b] : DEFAULT_BAB_ORDER[b];
+    order.forEach(k => { if (pool.has(k) && !used.has(k)) { ordered.push(pool.get(k)); used.add(k); } });
+    pool.forEach((v, k) => { if (!used.has(k)) ordered.push(v); });
+
+    return { id: b, title: titles[b] || DEFAULT_BAB_TITLES[b], subs: ordered };
+  });
 }
 
 function resetDynamicBabSections() {
+  const waktuEl = document.querySelector('#bab-2-sections > .bab-sub-item[data-sub-key="waktu"]');
+  const waktuTitleInp = document.getElementById('rep-waktu-title');
+  if (waktuTitleInp) waktuTitleInp.value = 'Waktu dan Tempat Pelaksanaan';
+
   ['1', '2', '3', '4'].forEach(b => {
+    const titleInp = document.getElementById(`rep-bab-title-${b}`);
+    if (titleInp) titleInp.value = DEFAULT_BAB_TITLES[b];
     const list = document.getElementById(`bab-${b}-sections`);
     if (!list) return;
-    list.querySelectorAll(':scope > .custom-sub-item').forEach(el => el.remove());
-    // Kembalikan urutan standar BAB I-IV
-    (DEFAULT_BAB_ORDER[b] || []).forEach(key => {
-      const stdEl = list.querySelector(`:scope > .bab-sub-item[data-sub-key="${key}"]`);
-      if (stdEl) list.appendChild(stdEl);
+    list.querySelectorAll(':scope > .bab-sub-item').forEach(el => {
+      if (el.dataset.subKey !== 'waktu') el.remove();
+    });
+    (DEFAULT_BAB_SECTIONS_DEF[b] || []).forEach(def => {
+      if (def.id === 'waktu' && waktuEl) {
+        list.appendChild(waktuEl);
+      } else {
+        list.appendChild(createCustomSectionElement({ ...def, isStandard: true }));
+      }
     });
   });
+
   const ebCont = document.getElementById('extra-babs-container');
   if (ebCont) ebCont.innerHTML = '';
   refreshAllBabSectionLetters();
 }
 
 function applyDynamicBabStructureToForm(report) {
-  resetDynamicBabSections();
-  const csMap = (report && report.customSections && typeof report.customSections === 'object') ? report.customSections : {};
-  const ordMap = (report && report.babSectionOrders && typeof report.babSectionOrders === 'object') ? report.babSectionOrders : {};
+  const waktuEl = document.querySelector('#bab-2-sections > .bab-sub-item[data-sub-key="waktu"]');
+  const waktuTitleInp = document.getElementById('rep-waktu-title');
+  if (waktuTitleInp) waktuTitleInp.value = (report && report.waktuTitle) || 'Waktu dan Tempat Pelaksanaan';
 
-  ['1', '2', '3', '4'].forEach(b => {
+  const babs = (report && Array.isArray(report.unifiedBabs) && report.unifiedBabs.length)
+    ? report.unifiedBabs
+    : convertLegacyReportToUnifiedBabs(report || {});
+
+  ['1', '2', '3', '4'].forEach((b, bi) => {
+    const bObj = babs.find(x => String(x.id) === b) || babs[bi] || { title: DEFAULT_BAB_TITLES[b], subs: [] };
+    const titleInp = document.getElementById(`rep-bab-title-${b}`);
+    if (titleInp) titleInp.value = bObj.title || DEFAULT_BAB_TITLES[b];
+
     const list = document.getElementById(`bab-${b}-sections`);
     if (!list) return;
-    const customs = Array.isArray(csMap[b]) ? csMap[b] : [];
-    customs.forEach(s => list.appendChild(createCustomSectionElement(s)));
+    list.querySelectorAll(':scope > .bab-sub-item').forEach(el => {
+      if (el.dataset.subKey !== 'waktu') el.remove();
+    });
 
-    const order = Array.isArray(ordMap[b]) ? ordMap[b] : [];
-    if (order.length) {
-      order.forEach(key => {
-        const el = list.querySelector(`:scope > .bab-sub-item[data-sub-key="${CSS.escape(key)}"]`);
-        if (el) list.appendChild(el);
-      });
-    }
+    let placedWaktu = false;
+    (bObj.subs || []).forEach(s => {
+      if (s.id === 'waktu' || s.type === 'waktu') {
+        if (waktuTitleInp && s.title) waktuTitleInp.value = s.title;
+        if (waktuEl) { list.appendChild(waktuEl); placedWaktu = true; }
+      } else {
+        const isStd = (DEFAULT_BAB_ORDER[b] || []).includes(s.id);
+        list.appendChild(createCustomSectionElement({ ...s, isStandard: isStd }));
+      }
+    });
+    if (b === '2' && !placedWaktu && waktuEl) list.appendChild(waktuEl);
   });
 
+  const ebCont = document.getElementById('extra-babs-container');
+  if (ebCont) ebCont.innerHTML = '';
   if (report && Array.isArray(report.extraBabs)) {
     report.extraBabs.forEach(eb => window.addExtraBabCard(eb));
   }
@@ -3076,11 +3697,134 @@ function wrapSvgText(text, maxChars) {
   return lines;
 }
 
-function buildFlowchartSVG(items, layout = 'vertical') {
-  if (!items || !items.length) return null;
+function renderSvgRichSpans(text, baseBold = false, baseItalic = false) {
   const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  let svgWidth = 680, boxes = [], arrowsSvg = '', totalHeight = 20;
+  const runs = parseFormattedRuns(text, baseBold, baseItalic);
+  if (!runs.length) return '';
+  return runs.map(r => {
+    const fw = r.bold ? ' font-weight="bold"' : '';
+    const fs = r.italic ? ' font-style="italic"' : '';
+    return `<tspan${fw}${fs}>${esc(r.text)}</tspan>`;
+  }).join('');
+}
 
+function buildFlowchartSVG(items, layout = 'vertical', meta = {}) {
+  if (!items || !items.length) return null;
+  let svgWidth = 680, boxes = [], arrowsSvg = '', extraSvg = '', totalHeight = 20;
+
+  // ===== MODEL BARU: BINGKAI PUTUS-PUTUS + TUJUAN KANAN + KOTAK CAPTION BAWAH =====
+  if (layout === 'grouped_branch') {
+    const rightText = String((meta && meta.rightBoxText) || '').trim();
+    const bottomCap = String((meta && meta.bottomCaption) || '').trim();
+    const hasRight = !!rightText;
+
+    const frameX = hasRight ? 20 : 120;
+    const frameY = 18;
+    const framePadX = 34;
+    const framePadTop = 24;
+    const framePadBottom = 22;
+    const boxW = hasRight ? 245 : 372;
+    const frameW = boxW + framePadX * 2;
+    const boxX = frameX + framePadX;
+    const gapY = 24;
+    const lineH = 17;
+
+    let y = frameY + framePadTop;
+    items.forEach((it, idx) => {
+      const titleLines = wrapSvgText(it.judul || '', hasRight ? 26 : 40);
+      const descLines = it.deskripsi ? wrapSvgText(it.deskripsi, hasRight ? 28 : 42) : [];
+      const totalLines = Math.max(1, titleLines.length + descLines.length);
+      const boxH = Math.max(44, totalLines * lineH + 20);
+      boxes.push({ x: boxX, y, w: boxW, h: boxH, titleLines, descLines, lineH });
+
+      if (idx < items.length - 1 && it.arrow !== 'none') {
+        const cx = boxX + boxW / 2;
+        const y1 = y + boxH;
+        const y2 = y + boxH + gapY - 4;
+        const dash = it.arrow === 'dashed' ? 'stroke-dasharray="5,3"' : '';
+        const mStart = it.arrow === 'both' ? 'marker-start="url(#arr-blk-up)"' : '';
+        arrowsSvg += `<line x1="${cx}" y1="${y1}" x2="${cx}" y2="${y2}" stroke="#000000" stroke-width="1.5" ${dash} ${mStart} marker-end="url(#arr-blk-dn)" />`;
+      }
+      y += boxH + gapY;
+    });
+
+    const lastBox = boxes[boxes.length - 1];
+    const frameH = (lastBox.y + lastBox.h - frameY) + framePadBottom;
+    extraSvg += `<rect x="${frameX}" y="${frameY}" width="${frameW}" height="${frameH}" fill="none" stroke="#000000" stroke-width="1.4" stroke-dasharray="6,4"/>`;
+
+    let maxBottom = frameY + frameH + 16;
+
+    if (hasRight) {
+      const rightX = frameX + frameW + 38;
+      const rightW = svgWidth - rightX - 18;
+      const rightLines = [];
+      rightText.split(/\n+/).forEach(p => rightLines.push(...wrapSvgText(p, 24)));
+      const rightH = Math.max(134, rightLines.length * 20 + 50);
+      const rightY = frameY + 22;
+
+      extraSvg += `<rect x="${rightX}" y="${rightY}" width="${rightW}" height="${rightH}" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.6"/>`;
+      const rCx = rightX + rightW / 2;
+      const rFirstY = rightY + (rightH - rightLines.length * 20) / 2 + 15;
+      rightLines.forEach((ln, li) => {
+        extraSvg += `<text x="${rCx}" y="${rFirstY + li * 20}" text-anchor="middle" fill="#000000" font-family="Times New Roman, Georgia, serif" font-size="15.5">${renderSvgRichSpans(ln, false, false)}</text>`;
+      });
+
+      const startX = lastBox.x + lastBox.w + 1;
+      const startY = lastBox.y + lastBox.h / 2;
+      const endX = rightX + rightW / 2;
+      const endY = rightY + rightH + 4;
+      if (startY > endY + 8) {
+        arrowsSvg += `<polyline points="${startX},${startY} ${endX},${startY} ${endX},${endY}" fill="none" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-blk-dn)" />`;
+      } else {
+        arrowsSvg += `<line x1="${startX}" y1="${startY}" x2="${rightX - 4}" y2="${startY}" stroke="#000000" stroke-width="1.5" marker-end="url(#arr-blk-dn)" />`;
+      }
+      maxBottom = Math.max(maxBottom, rightY + rightH + 16);
+    }
+
+    if (bottomCap) {
+      const capLines = [];
+      bottomCap.split(/\n+/).forEach(p => capLines.push(...wrapSvgText(p, 30)));
+      const capW = Math.min(frameW - 12, 310);
+      const capX = frameX + (frameW - capW) / 2;
+      const capY = frameY + frameH + 24;
+      const capH = Math.max(82, capLines.length * 19 + 34);
+      extraSvg += `<rect x="${capX}" y="${capY}" width="${capW}" height="${capH}" rx="24" ry="24" fill="#ffffff" stroke="#000000" stroke-width="1.4" stroke-dasharray="6,4"/>`;
+      const cCx = capX + capW / 2;
+      const cFirstY = capY + (capH - capLines.length * 19) / 2 + 14;
+      capLines.forEach((ln, li) => {
+        extraSvg += `<text x="${cCx}" y="${cFirstY + li * 19}" text-anchor="middle" fill="#000000" font-family="Times New Roman, Georgia, serif" font-size="14.5">${renderSvgRichSpans(ln, false, false)}</text>`;
+      });
+      maxBottom = Math.max(maxBottom, capY + capH + 16);
+    }
+
+    let boxesSvg = '';
+    boxes.forEach(b => {
+      const cx = b.x + b.w / 2;
+      const allLines = [
+        ...b.titleLines.map(t => ({ text: t, isDesc: false })),
+        ...b.descLines.map(d => ({ text: d, isDesc: true }))
+      ];
+      const firstY = b.y + (b.h - allLines.length * b.lineH) / 2 + b.lineH * 0.78;
+      boxesSvg += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#ffffff" stroke="#2b6cb0" stroke-width="1.5"/>`;
+      allLines.forEach((ln, li) => {
+        const fSize = ln.isDesc ? '12.5' : '14';
+        boxesSvg += `<text x="${cx}" y="${firstY + li * b.lineH}" text-anchor="middle" fill="#000000" font-family="Times New Roman, Georgia, serif" font-size="${fSize}">${renderSvgRichSpans(ln.text, false, false)}</text>`;
+      });
+    });
+
+    totalHeight = maxBottom;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${svgWidth}" height="${totalHeight}" viewBox="0 0 ${svgWidth} ${totalHeight}">
+      <defs>
+        <marker id="arr-blk-dn" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto"><polygon points="0 0, 8 3.5, 0 7" fill="#000000"/></marker>
+        <marker id="arr-blk-up" markerWidth="9" markerHeight="9" refX="1" refY="3.5" orient="auto"><polygon points="8 0, 0 3.5, 8 7" fill="#000000"/></marker>
+      </defs>
+      <rect width="100%" height="100%" fill="#ffffff"/>
+      ${extraSvg}${arrowsSvg}${boxesSvg}
+    </svg>`;
+    return { svg, width: svgWidth, height: totalHeight };
+  }
+
+  // ===== MODEL VERTIKAL & ZIGZAG =====
   if (layout === 'vertical') {
     const boxW = 520, x = (svgWidth - boxW) / 2, gapY = 28;
     const headH = 26, lineH = 15.5;
@@ -3141,10 +3885,10 @@ function buildFlowchartSVG(items, layout = 'vertical') {
       <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="7" fill="#f8fafc" stroke="#1e3a8a" stroke-width="1.8"/>
       <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.headH}" rx="7" fill="#1e3a8a"/>
       <rect x="${b.x}" y="${b.y + b.headH - 8}" width="${b.w}" height="8" fill="#1e3a8a"/>
-      <text x="${cx}" y="${b.y + b.headH * 0.67}" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold">${esc(b.judul.toUpperCase())}</text>
+      <text x="${cx}" y="${b.y + b.headH * 0.67}" text-anchor="middle" fill="#ffffff" font-family="Arial, sans-serif" font-size="11.5" font-weight="bold">${renderSvgRichSpans(String(b.judul || '').toUpperCase(), true, false)}</text>
     `;
     b.descLines.forEach((ln, li) => {
-      boxesSvg += `<text x="${cx}" y="${firstLineY + li * b.lineH}" text-anchor="middle" fill="#1e293b" font-family="Arial, sans-serif" font-size="11">${esc(ln)}</text>`;
+      boxesSvg += `<text x="${cx}" y="${firstLineY + li * b.lineH}" text-anchor="middle" fill="#1e293b" font-family="Arial, sans-serif" font-size="11">${renderSvgRichSpans(ln, false, false)}</text>`;
     });
   });
 
@@ -3160,12 +3904,9 @@ function buildFlowchartSVG(items, layout = 'vertical') {
 }
 
 window.renderFlowchartPreview = function () {
-  const items = getDiagramItemsFromForm();
-  const layout = document.getElementById('rep-diagram-layout').value;
-  const box = document.getElementById('flowchart-preview-box');
-  if (!items.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
-  box.innerHTML = buildFlowchartSVG(items, layout).svg;
-  box.classList.remove('hidden');
+  document.querySelectorAll('#report-form .bab-sub-item').forEach(el => {
+    if (el.querySelector('.cs-type')?.value === 'diagram') renderSectionFlowchartPreview(el);
+  });
 };
 
 function svgToPngDataUrl(svgObj) {
@@ -3223,7 +3964,25 @@ function collectReportFromForm() {
     ? document.getElementById('rep-unit-kerja').value.trim()
     : (STATE.user ? STATE.user.unitKerja : '');
   if (normKey(unitVal) === 'administrator pusat') unitVal = '';
-   const dynBabs = collectDynamicBabStructure();
+
+  const dynBabs = collectDynamicBabStructure();
+  const findSub = (babId, subId) => {
+    const b = dynBabs.unifiedBabs.find(x => x.id === babId);
+    return b ? (b.subs || []).find(s => s.id === subId) : null;
+  };
+  const sLatar = findSub('1', 'latar');
+  const sDasar = findSub('1', 'dasar');
+  const sTujuan = findSub('1', 'tujuan');
+  const sManfaat = findSub('1', 'manfaat');
+  const sSasaran = findSub('2', 'sasaran');
+  const sDiagram = findSub('2', 'diagram');
+  const sKeg = findSub('3', 'kegiatan');
+  const sKonsep = findSub('3', 'konseptual');
+  const sHasil = findSub('3', 'hasil');
+  const sKesim = findSub('4', 'kesimpulan');
+  const sRekom = findSub('4', 'rekomendasi');
+
+  const dbList = collectDaftarBayarFromForm();
 
   return {
     id: document.getElementById('rep-id').value || '',
@@ -3234,37 +3993,43 @@ function collectReportFromForm() {
     judulSk: document.getElementById('rep-judul-sk').value.trim(),
     judulLaporan: document.getElementById('rep-judul-laporan').value.trim(),
     skFiles: STATE.skMedia.map(m => ({ fileId: m.fileId, name: m.name })),
-    latarBelakang: document.getElementById('rep-latar-belakang').value.trim(),
-    dasarIntro: document.getElementById('rep-dasar-intro').value.trim(),
-    dasarKegiatan: collectSimpleList('list-dasar'),
-    tujuanIntro: document.getElementById('rep-tujuan-intro').value.trim(),
-    tujuanKegiatan: collectSimpleList('list-tujuan'),
-    manfaatIntro: document.getElementById('rep-manfaat-intro').value.trim(),
-    manfaatKegiatan: collectSimpleList('list-manfaat'),
-    sasaranIntro: document.getElementById('rep-sasaran-intro').value.trim(),
-    sasaranKegiatan: collectSimpleList('list-sasaran'),
+    waktuTitle: document.getElementById('rep-waktu-title')?.value.trim() || 'Waktu dan Tempat Pelaksanaan',
     waktuTempat,
-    diagramLayout: document.getElementById('rep-diagram-layout').value,
-    diagramAlur: getDiagramItemsFromForm(),
-    kegiatanIntro: document.getElementById('rep-kegiatan-intro').value.trim(),
-    kegiatanDilaksanakan: collectSectionBlocks('list-kegiatan'),
-    konseptualIntro: document.getElementById('rep-konseptual-intro').value.trim(),
-    konseptual: collectSectionBlocks('list-konseptual'),
-    hasilKegiatan: collectSectionBlocks('list-hasil'),
-    kesimpulan: document.getElementById('rep-kesimpulan').value.trim(),
-    rekomendasiIntro: document.getElementById('rep-rekomendasi-intro').value.trim(),
-    rekomendasiKebijakan: collectSimpleList('list-rekomendasi'),
-     babSectionOrders: dynBabs.babSectionOrders,
+    // Struktur dinamis penuh (mendukung ubah judul BAB, judul sub-bab, 5 format isi, tabel & diagram)
+    babTitles: dynBabs.babTitles,
+    babSectionOrders: dynBabs.babSectionOrders,
     customSections: dynBabs.customSections,
+    unifiedBabs: dynBabs.unifiedBabs,
     extraBabs: dynBabs.extraBabs,
+    // Field kompatibilitas untuk Backup Excel / struktur legacy
+    latarBelakang: (sLatar && sLatar.type === 'paragraphs') ? sLatar.text : '',
+    dasarIntro: (sDasar && sDasar.type === 'list') ? sDasar.intro : '',
+    dasarKegiatan: (sDasar && sDasar.type === 'list') ? sDasar.items : [],
+    tujuanIntro: (sTujuan && sTujuan.type === 'list') ? sTujuan.intro : '',
+    tujuanKegiatan: (sTujuan && sTujuan.type === 'list') ? sTujuan.items : [],
+    manfaatIntro: (sManfaat && sManfaat.type === 'list') ? sManfaat.intro : '',
+    manfaatKegiatan: (sManfaat && sManfaat.type === 'list') ? sManfaat.items : [],
+    sasaranIntro: (sSasaran && sSasaran.type === 'list') ? sSasaran.intro : '',
+    sasaranKegiatan: (sSasaran && sSasaran.type === 'list') ? sSasaran.items : [],
+    diagramLayout: (sDiagram && sDiagram.type === 'diagram') ? sDiagram.layout : 'vertical',
+    diagramAlur: (sDiagram && sDiagram.type === 'diagram') ? sDiagram.diagramItems : [],
+    diagramMeta: (sDiagram && sDiagram.type === 'diagram') ? sDiagram.diagramMeta : {},
+    kegiatanIntro: (sKeg && sKeg.type === 'blocks') ? sKeg.intro : '',
+    kegiatanDilaksanakan: (sKeg && sKeg.type === 'blocks') ? sKeg.blocks : [],
+    konseptualIntro: (sKonsep && sKonsep.type === 'blocks') ? sKonsep.intro : '',
+    konseptual: (sKonsep && sKonsep.type === 'blocks') ? sKonsep.blocks : [],
+    hasilKegiatan: (sHasil && sHasil.type === 'blocks') ? sHasil.blocks : [],
+    kesimpulan: (sKesim && sKesim.type === 'paragraphs') ? sKesim.text : '',
+    rekomendasiIntro: (sRekom && sRekom.type === 'list') ? sRekom.intro : '',
+    rekomendasiKebijakan: (sRekom && sRekom.type === 'list') ? sRekom.items : [],
     lampiranFiles: STATE.lampiranMedia.map(m => ({ fileId: m.fileId, name: m.name, caption: m.caption || '' })),
     nominalDefault: parseNumberFormatted(document.getElementById('rep-nominal-default').value),
     namaPpk: document.getElementById('rep-nama-ppk').value.trim(),
     nipPpk: document.getElementById('rep-nip-ppk').value.trim(),
     namaBendahara: document.getElementById('rep-nama-bendahara').value.trim(),
     nipBendahara: document.getElementById('rep-nip-bendahara').value.trim(),
-    daftarBayarList: collectDaftarBayarFromForm(),
-    peserta: mergeUniquePesertaFromDaftarBayar(collectDaftarBayarFromForm()),
+    daftarBayarList: dbList,
+    peserta: mergeUniquePesertaFromDaftarBayar(dbList),
     sharedUnits: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('rep-share-units') : [],
     sharedUsers: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('rep-share-users') : []
   };
@@ -3274,9 +4039,8 @@ function resetReportFormForActiveGroup() {
   document.getElementById('report-form').reset();
   document.getElementById('rep-id').value = '';
   document.getElementById('edit-mode-badge').textContent = 'Kegiatan Baru';
-  ['list-dasar', 'list-tujuan', 'list-manfaat', 'list-sasaran', 'list-waktu', 'list-diagram', 'list-kegiatan', 'list-konseptual', 'list-hasil', 'list-rekomendasi'].forEach(id => {
-    document.getElementById(id).innerHTML = '';
-  });
+  const lw = document.getElementById('list-waktu');
+  if (lw) lw.innerHTML = '';
   resetDynamicBabSections();
   const dbCont = document.getElementById('daftar-bayar-container');
   if (dbCont) dbCont.innerHTML = '';
@@ -3298,7 +4062,6 @@ function resetReportFormForActiveGroup() {
   STATE.skMedia = (g.skFiles || []).map(f => ({ fileId: f.fileId, name: f.name, dataUrl: '' }));
   renderMediaList('sk');
   renderMediaList('lampiran');
-  window.renderFlowchartPreview();
   window.addWaktuItem();
 
   addDaftarBayarCard({
@@ -3337,43 +4100,23 @@ async function populateFormForEdit(report, replaceRoute = false) {
   resetReportFormForActiveGroup();
   document.getElementById('rep-id').value = report.id || '';
   document.getElementById('rep-group-id').value = report.groupId || STATE.activeGroup.id || '';
-  document.getElementById('edit-mode-badge').textContent = 'Mode Edit: ' + (report.judulLaporan || report.id);
+  document.getElementById('edit-mode-badge').textContent = 'Mode Edit: ' + (stripFormatMarkers(report.judulLaporan) || report.id);
   document.getElementById('rep-unit-kerja').value = normKey(report.unitKerja) === 'administrator pusat' ? '' : (report.unitKerja || cleanUnit);
   document.getElementById('rep-nomor-sk').value = report.nomorSk || '';
   document.getElementById('rep-tanggal-sk').value = normalizeIsoDate(report.tanggalSk);
   document.getElementById('rep-judul-sk').value = report.judulSk || '';
   document.getElementById('rep-judul-laporan').value = report.judulLaporan || '';
-  document.getElementById('rep-latar-belakang').value = report.latarBelakang || '';
-  document.getElementById('rep-dasar-intro').value = report.dasarIntro || '';
-  document.getElementById('rep-tujuan-intro').value = report.tujuanIntro || '';
-  document.getElementById('rep-manfaat-intro').value = report.manfaatIntro || '';
-  document.getElementById('rep-sasaran-intro').value = report.sasaranIntro || '';
-  document.getElementById('rep-diagram-layout').value = report.diagramLayout || 'vertical';
-  document.getElementById('rep-kegiatan-intro').value = report.kegiatanIntro || '';
-  document.getElementById('rep-konseptual-intro').value = report.konseptualIntro || '';
-  document.getElementById('rep-kesimpulan').value = report.kesimpulan || '';
-  document.getElementById('rep-rekomendasi-intro').value = report.rekomendasiIntro || '';
   document.getElementById('rep-nominal-default').value = report.nominalDefault ? formatNumberInputVal(report.nominalDefault) : '';
   document.getElementById('rep-nama-ppk').value = report.namaPpk || '';
   document.getElementById('rep-nip-ppk').value = report.nipPpk || '';
   document.getElementById('rep-nama-bendahara').value = report.namaBendahara || '';
   document.getElementById('rep-nip-bendahara').value = report.nipBendahara || '';
 
-  (report.dasarKegiatan || []).forEach(v => window.addSimpleItem('list-dasar', '', v));
-  (report.tujuanKegiatan || []).forEach(v => window.addSimpleItem('list-tujuan', '', v));
-  (report.manfaatKegiatan || []).forEach(v => window.addSimpleItem('list-manfaat', '', v));
-  (report.sasaranKegiatan || []).forEach(v => window.addSimpleItem('list-sasaran', '', v));
-
   document.getElementById('list-waktu').innerHTML = '';
   if ((report.waktuTempat || []).length) report.waktuTempat.forEach(w => window.addWaktuItem(w));
   else window.addWaktuItem();
 
-  (report.diagramAlur || []).forEach(d => window.addDiagramItem(d));
-  (report.kegiatanDilaksanakan || []).forEach(s => window.addSectionBlock('list-kegiatan', s));
-  (report.konseptual || []).forEach(s => window.addSectionBlock('list-konseptual', s));
-  (report.hasilKegiatan || []).forEach(s => window.addSectionBlock('list-hasil', s));
-  (report.rekomendasiKebijakan || []).forEach(v => window.addSimpleItem('list-rekomendasi', '', v));
-   applyDynamicBabStructureToForm(report);
+  applyDynamicBabStructureToForm(report);
 
   const dbContEdit = document.getElementById('daftar-bayar-container');
   if (dbContEdit) dbContEdit.innerHTML = '';
@@ -3393,13 +4136,12 @@ async function populateFormForEdit(report, replaceRoute = false) {
   renderSharePanels(null, null, report.sharedUnits || [], report.sharedUsers || []);
   window.renderFlowchartPreview();
   switchView('buat-laporan', { skipRoute: true });
-showStage(2, replaceRoute);
+  showStage(2, replaceRoute);
 
   await ensureMediaDataUrls([...STATE.skMedia, ...STATE.lampiranMedia]);
   renderMediaList('sk');
   renderMediaList('lampiran');
 }
-
 // ==================== DAFTAR LAPORAN (KELOMPOK + KOTOR/BERSIH + DETAIL KEGIATAN) ====================
 async function loadReportsList(silent = false) {
   if (!silent) setLoading(true, 'Memuat daftar laporan...');
@@ -4754,12 +5496,16 @@ function validateBeforePrint(report) {
 }
 
 function buildDynamicChapters(report) {
-  const chapters = [];
-  const csMap = (report.customSections && typeof report.customSections === 'object') ? report.customSections : {};
-  const ordMap = (report.babSectionOrders && typeof report.babSectionOrders === 'object') ? report.babSectionOrders : {};
+  const validWaktu = (report.waktuTempat || []).filter(w => w.tanggalMulai || w.tempat);
+  const rawBabs = (Array.isArray(report.unifiedBabs) && report.unifiedBabs.length)
+    ? report.unifiedBabs
+    : convertLegacyReportToUnifiedBabs(report);
 
-  const buildCustomSubObj = (s) => {
+  const normalizeSubForExport = (s) => {
     if (!s) return null;
+    if (s.type === 'waktu' || s.id === 'waktu') {
+      return validWaktu.length ? { key: 'waktu', title: s.title || report.waktuTitle || 'Waktu dan Tempat Pelaksanaan', type: 'waktu', items: validWaktu } : null;
+    }
     if (s.type === 'paragraphs' && s.text) {
       return { key: s.id, title: s.title, type: 'paragraphs', text: s.text };
     }
@@ -4769,69 +5515,52 @@ function buildDynamicChapters(report) {
     if (s.type === 'blocks' && Array.isArray(s.blocks) && s.blocks.length) {
       return { key: s.id, title: s.title, type: 'blocks', intro: s.intro || '', blocks: s.blocks };
     }
+    if (s.type === 'table' && s.tableData) {
+      const headers = Array.isArray(s.tableData.headers) ? s.tableData.headers : [];
+      const rows = Array.isArray(s.tableData.rows) ? s.tableData.rows.filter(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== '')) : [];
+      if (headers.some(Boolean) || rows.length) {
+        return {
+          key: s.id,
+          title: s.title,
+          type: 'table',
+          tableData: {
+            intro: s.tableData.intro || '',
+            caption: s.tableData.caption || '',
+            headers,
+            rows
+          }
+        };
+      }
+    }
+    if (s.type === 'diagram') {
+      const dItems = Array.isArray(s.diagramItems) ? s.diagramItems : (Array.isArray(s.items) ? s.items : []);
+      if (dItems.length) {
+        return {
+          key: s.id,
+          title: s.title,
+          type: 'diagram',
+          intro: s.intro || '',
+          items: dItems,
+          layout: s.layout || 'vertical',
+          diagramMeta: s.diagramMeta || {}
+        };
+      }
+    }
     return null;
   };
 
-  const assembleBabSubs = (babKey, stdMap) => {
-    const pool = new Map();
-    Object.keys(stdMap).forEach(k => { if (stdMap[k]) pool.set(k, stdMap[k]); });
-    (Array.isArray(csMap[babKey]) ? csMap[babKey] : []).forEach(s => {
-      const obj = buildCustomSubObj(s);
-      if (obj) pool.set(obj.key, obj);
-    });
-
-    const ordered = [];
-    const used = new Set();
-    const savedOrder = Array.isArray(ordMap[babKey]) && ordMap[babKey].length
-      ? ordMap[babKey]
-      : (DEFAULT_BAB_ORDER[babKey] || []);
-
-    savedOrder.forEach(k => {
-      if (pool.has(k) && !used.has(k)) {
-        ordered.push(pool.get(k));
-        used.add(k);
-      }
-    });
-    pool.forEach((val, k) => {
-      if (!used.has(k)) ordered.push(val);
-    });
-    return ordered;
-  };
-
-  const b1 = assembleBabSubs('1', {
-    latar: report.latarBelakang ? { key: 'latar', title: 'Latar Belakang', type: 'paragraphs', text: report.latarBelakang } : null,
-    dasar: (report.dasarKegiatan || []).length ? { key: 'dasar', title: 'Dasar Kegiatan', type: 'list', intro: report.dasarIntro, items: report.dasarKegiatan } : null,
-    tujuan: (report.tujuanKegiatan || []).length ? { key: 'tujuan', title: 'Tujuan Kegiatan', type: 'list', intro: report.tujuanIntro, items: report.tujuanKegiatan } : null,
-    manfaat: (report.manfaatKegiatan || []).length ? { key: 'manfaat', title: 'Manfaat Kegiatan', type: 'list', intro: report.manfaatIntro, items: report.manfaatKegiatan } : null
-  });
-  if (b1.length) chapters.push({ title: 'PENDAHULUAN', subs: b1 });
-
-  const validWaktu = (report.waktuTempat || []).filter(w => w.tanggalMulai || w.tempat);
-  const b2 = assembleBabSubs('2', {
-    sasaran: (report.sasaranKegiatan || []).length ? { key: 'sasaran', title: 'Sasaran Kegiatan', type: 'list', intro: report.sasaranIntro, items: report.sasaranKegiatan } : null,
-    waktu: validWaktu.length ? { key: 'waktu', title: 'Waktu dan Tempat Pelaksanaan', type: 'waktu', items: validWaktu } : null,
-    diagram: (report.diagramAlur || []).length ? { key: 'diagram', title: 'Diagram Alur', type: 'diagram', items: report.diagramAlur, layout: report.diagramLayout || 'vertical' } : null
-  });
-  if (b2.length) chapters.push({ title: 'PELAKSANAAN KEGIATAN', subs: b2 });
-
-  const b3 = assembleBabSubs('3', {
-    kegiatan: (report.kegiatanDilaksanakan || []).length ? { key: 'kegiatan', title: 'Kegiatan Yang Dilaksanakan', type: 'blocks', intro: report.kegiatanIntro, blocks: report.kegiatanDilaksanakan } : null,
-    konseptual: (report.konseptual || []).length ? { key: 'konseptual', title: 'Konseptual', type: 'blocks', intro: report.konseptualIntro, blocks: report.konseptual } : null,
-    hasil: (report.hasilKegiatan || []).length ? { key: 'hasil', title: 'Hasil Kegiatan', type: 'blocks', intro: '', blocks: report.hasilKegiatan } : null
-  });
-  if (b3.length) chapters.push({ title: 'HASIL PELAKSANAAN KEGIATAN', subs: b3 });
-
-  const b4 = assembleBabSubs('4', {
-    kesimpulan: report.kesimpulan ? { key: 'kesimpulan', title: 'Kesimpulan', type: 'paragraphs', text: report.kesimpulan } : null,
-    rekomendasi: (report.rekomendasiKebijakan || []).length ? { key: 'rekomendasi', title: 'Rekomendasi Kebijakan', type: 'list', intro: report.rekomendasiIntro, items: report.rekomendasiKebijakan } : null
-  });
-  if (b4.length) chapters.push({ title: 'PENUTUP', subs: b4 });
-
-  // BAB Tambahan setelah BAB IV
-  (Array.isArray(report.extraBabs) ? report.extraBabs : []).forEach(eb => {
-    const subs = (Array.isArray(eb.subs) ? eb.subs : []).map(buildCustomSubObj).filter(Boolean);
+  const chapters = [];
+  rawBabs.forEach(b => {
+    const subs = (b.subs || []).map(normalizeSubForExport).filter(Boolean);
     if (subs.length) {
-      chapters.push({ title: String(eb.title || 'BAGIAN TAMBAHAN').toUpperCase(), subs });
+      chapters.push({ title: String(b.title || 'BAB').trim(), subs });
+    }
+  });
+
+  (Array.isArray(report.extraBabs) ? report.extraBabs : []).forEach(eb => {
+    const subs = (Array.isArray(eb.subs) ? eb.subs : []).map(normalizeSubForExport).filter(Boolean);
+    if (subs.length) {
+      chapters.push({ title: String(eb.title || 'BAGIAN TAMBAHAN').trim(), subs });
     }
   });
 
@@ -4844,6 +5573,18 @@ function buildDynamicChapters(report) {
   return chapters;
 }
 
+async function prepareChaptersWithDiagrams(report) {
+  const chapters = buildDynamicChapters(report);
+  for (const ch of chapters) {
+    for (const sub of ch.subs) {
+      if (sub.type === 'diagram' && (sub.items || []).length) {
+        const svgObj = buildFlowchartSVG(sub.items, sub.layout || 'vertical', sub.diagramMeta || {});
+        sub.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
+      }
+    }
+  }
+  return chapters;
+}
 function getImageDimensions(dataUrl) {
   return new Promise((resolve) => {
     const img = new Image();
@@ -4882,13 +5623,12 @@ window.exportReportById = async function (id, format) {
     const lampList = (report.lampiranFiles || []).map(f => ({ ...f, dataUrl: '' }));
     await ensureMediaDataUrls([...skList, ...lampList]);
 
-    const diagSvg = (report.diagramAlur || []).length ? buildFlowchartSVG(report.diagramAlur, report.diagramLayout || 'vertical') : null;
-    const diagPng = diagSvg ? await svgToPngDataUrl(diagSvg) : null;
+    const chapters = await prepareChaptersWithDiagrams(report);
 
-    if (format === 'pdf') await generateReportPDF(report, skList, lampList, diagPng);
-    else if (format === 'word') await generateReportDOCX(report, skList, lampList, diagPng);
-    else if (format === 'excel') await generateReportExcel(report);
-    await logClientActivity('CETAK_LAPORAN', 'LAPORAN', id, report.judulLaporan || id, `Ekspor laporan ke ${format.toUpperCase()}`, { printFormat: format });
+    if (format === 'pdf') await generateReportPDF(report, skList, lampList, chapters);
+    else if (format === 'word') await generateReportDOCX(report, skList, lampList, chapters);
+    else if (format === 'excel') await generateReportExcel(report, chapters);
+    await logClientActivity('CETAK_LAPORAN', 'LAPORAN', id, stripFormatMarkers(report.judulLaporan) || id, `Ekspor laporan ke ${format.toUpperCase()}`, { printFormat: format });
     loadReportsList(true);
     showToast(`Laporan berhasil diekspor ke ${format.toUpperCase()}.`, 'success');
   } catch (err) {
@@ -4899,7 +5639,7 @@ window.exportReportById = async function (id, format) {
 };
 
 // -------------------- 1. GENERATOR PDF A4 --------------------
-async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFirstInDoc = true) {
+async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapters = null, isFirstInDoc = true) {
   if (!isFirstInDoc) doc.addPage();
   const docStartPage = doc.internal.getNumberOfPages();
   const pageW = 210, pageH = 297, mL = 25.4, mR = 25.4, mT = 25.4, mB = 25.4;
@@ -4908,7 +5648,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
   const LINE_H = 6.8;
   const FIRST_INDENT = 10.0;
 
-  const chapters = buildDynamicChapters(report);
+  const chapters = Array.isArray(prebuiltChapters) ? prebuiltChapters : await prepareChaptersWithDiagrams(report);
   const tocEntries = [];
   const pageFooters = {};
 
@@ -4917,8 +5657,12 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
   doc.setFontSize(18);
   doc.text('LAPORAN KEGIATAN', pageW / 2, 48, { align: 'center' });
   doc.setFontSize(15);
-  const judulLines = doc.splitTextToSize(`“${report.judulLaporan || 'NAMA KEGIATAN'}”`, contentW - 10);
-  doc.text(judulLines, pageW / 2, 62, { align: 'center' });
+  const coverTitleLines = wrapRichParagraphLines(doc, `“${report.judulLaporan || 'NAMA KEGIATAN'}”`, contentW - 10, contentW - 10, true, false, 'times');
+  let cyCover = 62;
+  coverTitleLines.forEach(lw => {
+    drawRichLine(doc, lw, mL + 5, cyCover, contentW - 10, false, 'center', 'times');
+    cyCover += 7.2;
+  });
 
   if (STATE.coverLogoDataUrl) {
     const dim = await getImageDimensions(STATE.coverLogoDataUrl);
@@ -4928,6 +5672,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
     doc.addImage(STATE.coverLogoDataUrl, fmt, (pageW - lw) / 2, 102, lw, lh);
   }
 
+  doc.setFont('times', 'bold');
   doc.setFontSize(14);
   doc.text('KEMENTERIAN PENDIDIKAN TINGGI,', pageW / 2, 232, { align: 'center' });
   doc.text('SAINS, DAN TEKNOLOGI', pageW / 2, 240, { align: 'center' });
@@ -4937,7 +5682,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
     : new Date().getFullYear();
   doc.text(String(tahun), pageW / 2, 256, { align: 'center' });
 
-  let romanCounter = 1; // Halaman setelah cover mulai 'i'
+  let romanCounter = 1;
 
   const validSk = skList.filter(s => s.dataUrl);
   if (validSk.length) {
@@ -4976,22 +5721,20 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
   };
   const ensureSpace = (needed) => { if (curY + needed > maxY) newArabicPage(); };
 
-  const writeJustifiedParagraphs = (text, indentLeft = 0, useFirstLineIndent = true) => {
+  const writeJustifiedParagraphs = (text, indentLeft = 0, useFirstLineIndent = true, baseBold = false, baseItalic = false) => {
     const paras = String(text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
-    doc.setFont('times', 'normal');
     doc.setFontSize(12);
     const fIndent = useFirstLineIndent ? FIRST_INDENT : 0;
     paras.forEach(p => {
       const firstW = contentW - indentLeft - fIndent;
       const otherW = contentW - indentLeft;
-      const lines = wrapParagraphLines(doc, p, firstW, otherW);
+      const lines = wrapRichParagraphLines(doc, p, firstW, otherW, baseBold, baseItalic, 'times');
       lines.forEach((ln, li) => {
         ensureSpace(LINE_H);
         const isFirst = li === 0, isLast = li === lines.length - 1;
         const xPos = mL + indentLeft + (isFirst ? fIndent : 0);
         const wAvail = isFirst ? firstW : otherW;
-        if (isLast) doc.text(ln, xPos, curY);
-        else drawJustifiedLine(doc, ln, xPos, curY, wAvail);
+        drawRichLine(doc, ln, xPos, curY, wAvail, !isLast, 'left', 'times');
         curY += LINE_H;
       });
       curY += 2.2;
@@ -4999,43 +5742,156 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
   };
 
   const writeJustifiedListItem = (marker, text, markerX, textX) => {
-    doc.setFont('times', 'normal');
     doc.setFontSize(12);
     const wAvail = (pageW - mR) - textX;
-    const lines = wrapParagraphLines(doc, text, wAvail, wAvail);
+    const lines = wrapRichParagraphLines(doc, text, wAvail, wAvail, false, false, 'times');
     ensureSpace(Math.min(lines.length, 2) * LINE_H);
+    doc.setFont('times', 'normal');
     doc.text(marker, markerX, curY);
     lines.forEach((ln, li) => {
       ensureSpace(LINE_H);
       const isLast = li === lines.length - 1;
-      if (isLast) doc.text(ln, textX, curY);
-      else drawJustifiedLine(doc, ln, textX, curY, wAvail);
+      drawRichLine(doc, ln, textX, curY, wAvail, !isLast, 'left', 'times');
       curY += LINE_H;
     });
     curY += 1.2;
   };
 
+  const renderCustomTableToPdf = (tbl) => {
+    if (tbl.intro) writeJustifiedParagraphs(tbl.intro, 0, true);
+    if (tbl.caption) {
+      ensureSpace(12);
+      doc.setFontSize(11.5);
+      const capLines = wrapRichParagraphLines(doc, tbl.caption, contentW, contentW, true, false, 'times');
+      capLines.forEach(ln => {
+        ensureSpace(LINE_H);
+        drawRichLine(doc, ln, mL, curY, contentW, false, 'center', 'times');
+        curY += 6.0;
+      });
+      curY += 1.5;
+    }
+
+    const rawHeaders = tbl.headers || [];
+    const rawRows = tbl.rows || [];
+    const numCols = Math.max(rawHeaders.length, ...(rawRows.map(r => r.length)), 1);
+    const normHeaders = Array.from({ length: numCols }, (_, i) => String(rawHeaders[i] || ''));
+    const normRows = rawRows.map(r => Array.from({ length: numCols }, (_, i) => String(r[i] || '')));
+
+    const headPlain = normHeaders.map(h => stripFormatMarkers(h));
+    const bodyPlain = normRows.map(r => r.map(c => stripFormatMarkers(c)));
+
+    const pageBefore = doc.internal.getNumberOfPages();
+    doc.autoTable({
+      startY: curY,
+      showHead: 'everyPage',
+      head: [headPlain],
+      body: bodyPlain,
+      theme: 'grid',
+      styles: {
+        font: 'times',
+        fontSize: 10.5,
+        cellPadding: 2.5,
+        textColor: 15,
+        lineColor: 60,
+        lineWidth: 0.25,
+        valign: 'top',
+        halign: 'left',
+        overflow: 'linebreak'
+      },
+      headStyles: {
+        fillColor: [241, 245, 249],
+        textColor: 15,
+        fontStyle: 'bold',
+        halign: 'center',
+        valign: 'middle'
+      },
+      bodyStyles: {
+        halign: 'left',
+        valign: 'top'
+      },
+      margin: { top: mT, left: mL, right: mR, bottom: mB + 6 },
+      willDrawCell: (data) => {
+        const rawText = data.section === 'head'
+          ? normHeaders[data.column.index]
+          : (normRows[data.row.index] ? normRows[data.row.index][data.column.index] : '');
+        if (hasInlineFormatting(rawText)) {
+          data.cell._rawRich = rawText;
+          data.cell.text = [];
+        }
+      },
+      didDrawCell: (data) => {
+        const rawText = data.cell._rawRich;
+        if (!rawText) return;
+        const isHead = data.section === 'head';
+        const padL = data.cell.padding('left');
+        const padR = data.cell.padding('right');
+        const padT = data.cell.padding('top');
+        const padB = data.cell.padding('bottom');
+        const cellW = Math.max(4, data.cell.width - padL - padR);
+        const fSize = 10.5;
+        const lH = 4.6;
+        doc.setFontSize(fSize);
+        doc.setTextColor(15);
+
+        const allWrapped = [];
+        String(rawText).split(/\r?\n/).forEach(para => {
+          const wLines = wrapRichParagraphLines(doc, para, cellW, cellW, isHead, false, 'times');
+          if (wLines.length) allWrapped.push(...wLines);
+          else allWrapped.push([]);
+        });
+
+        const totalH = allWrapped.length * lH;
+        let ty = isHead
+          ? (data.cell.y + padT + Math.max(0, (data.cell.height - padT - padB - totalH) / 2) + 3.4)
+          : (data.cell.y + padT + 3.4);
+
+        allWrapped.forEach(wLine => {
+          if (wLine.length) {
+            drawRichLine(doc, wLine, data.cell.x + padL, ty, cellW, false, isHead ? 'center' : 'left', 'times');
+          }
+          ty += lH;
+        });
+      }
+    });
+
+    const pageAfter = doc.internal.getNumberOfPages();
+    for (let p = pageBefore + 1; p <= pageAfter; p++) {
+      arabicCounter++;
+      pageFooters[p] = String(arabicCounter);
+    }
+    curY = doc.lastAutoTable.finalY + 6;
+  };
+
   for (const ch of chapters) {
     newArabicPage();
-    tocEntries.push({ label: `${ch.babLabel} ${ch.title}`, pageLabel: String(arabicCounter), bold: true, indent: 0 });
+    const cleanBabTitle = stripFormatMarkers(ch.title).toUpperCase();
+    tocEntries.push({ label: `${ch.babLabel} ${cleanBabTitle}`, pageLabel: String(arabicCounter), bold: true, indent: 0 });
     doc.setFont('times', 'bold');
     doc.setFontSize(13);
     doc.text(ch.babLabel, pageW / 2, curY, { align: 'center' });
     curY += 6.8;
-    doc.text(ch.title, pageW / 2, curY, { align: 'center' });
-    curY += 10;
+    const babTitleLines = wrapRichParagraphLines(doc, ch.title.toUpperCase(), contentW, contentW, true, false, 'times');
+    babTitleLines.forEach(ln => {
+      drawRichLine(doc, ln, mL, curY, contentW, false, 'center', 'times');
+      curY += 6.8;
+    });
+    curY += 3.5;
 
     for (const sub of ch.subs) {
-      if (sub.type === 'diagram' && diagPng) {
+      if (sub.type === 'diagram' && sub.png) {
         if (maxY - curY < 62) newArabicPage();
       } else {
         ensureSpace(18);
       }
-      tocEntries.push({ label: `${sub.letter}. ${sub.title}`, pageLabel: String(arabicCounter), bold: false, indent: 6 });
-      doc.setFont('times', 'bold');
+      tocEntries.push({ label: `${sub.letter}. ${stripFormatMarkers(sub.title)}`, pageLabel: String(arabicCounter), bold: false, indent: 6 });
       doc.setFontSize(12);
-      doc.text(`${sub.letter}. ${sub.title}`, mL, curY);
-      curY += 7.2;
+      const subHeadLines = wrapRichParagraphLines(doc, `${sub.letter}. ${sub.title}`, contentW, contentW, true, false, 'times');
+      subHeadLines.forEach(ln => {
+        ensureSpace(LINE_H);
+        drawRichLine(doc, ln, mL, curY, contentW, false, 'left', 'times');
+        curY += 6.8;
+      });
+      curY += 0.8;
 
       if (sub.type === 'paragraphs') {
         writeJustifiedParagraphs(sub.text, 0, true);
@@ -5048,8 +5904,8 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
         sub.items.forEach((w, idx) => {
           ensureSpace(22);
           if (w.subKegiatan) {
-            doc.setFont('times', 'bold');
-            wrapParagraphLines(doc, `${idx + 1}. ${w.subKegiatan}`, contentW - 4, contentW - 4).forEach(ln => { doc.text(ln, mL + 2, curY); curY += LINE_H; });
+            const subWLines = wrapRichParagraphLines(doc, `${idx + 1}. ${w.subKegiatan}`, contentW - 4, contentW - 4, true, false, 'times');
+            subWLines.forEach(ln => { drawRichLine(doc, ln, mL + 2, curY, contentW - 4, false, 'left', 'times'); curY += LINE_H; });
           }
           doc.setFont('times', 'normal');
           const tglText = (w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai)
@@ -5059,28 +5915,33 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
           doc.text(`: ${tglText}`, mL + 38, curY);
           curY += LINE_H;
           doc.text('Lokasi', mL + 7, curY);
-          wrapParagraphLines(doc, `: ${w.tempat}`, contentW - 38, contentW - 38).forEach(ln => { doc.text(ln, mL + 38, curY); curY += LINE_H; });
+          wrapRichParagraphLines(doc, `: ${w.tempat}`, contentW - 38, contentW - 38, false, false, 'times').forEach(ln => {
+            drawRichLine(doc, ln, mL + 38, curY, contentW - 38, false, 'left', 'times');
+            curY += LINE_H;
+          });
           curY += 2.5;
         });
-      } else if (sub.type === 'diagram' && diagPng) {
+      } else if (sub.type === 'table' && sub.tableData) {
+        renderCustomTableToPdf(sub.tableData);
+      } else if (sub.type === 'diagram' && sub.png) {
+        if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
+        if (maxY - curY < 58) newArabicPage();
         const availH = Math.max(55, maxY - curY - 4);
-        const naturalScale = (contentW * 0.86) / diagPng.width;
-        let iw = diagPng.width * naturalScale, ih = diagPng.height * naturalScale;
-        if (ih > availH) { const fit = availH / diagPng.height; ih = availH; iw = diagPng.width * fit; }
-        doc.addImage(diagPng.dataUrl, 'PNG', mL + (contentW - iw) / 2, curY, iw, ih);
+        const naturalScale = (contentW * 0.90) / sub.png.width;
+        let iw = sub.png.width * naturalScale, ih = sub.png.height * naturalScale;
+        if (ih > availH) { const fit = availH / sub.png.height; ih = availH; iw = sub.png.width * fit; }
+        doc.addImage(sub.png.dataUrl, 'PNG', mL + (contentW - iw) / 2, curY, iw, ih);
         curY += ih + 6;
       } else if (sub.type === 'blocks') {
         if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
         sub.blocks.forEach((blk, bi) => {
           ensureSpace(14);
           if (blk.judul) {
-            doc.setFont('times', 'bold');
             doc.setFontSize(12);
-            const jLines = wrapParagraphLines(doc, `${bi + 1}. ${blk.judul}`, contentW - 4, contentW - 4);
+            const jLines = wrapRichParagraphLines(doc, `${bi + 1}. ${blk.judul}`, contentW - 4, contentW - 4, true, false, 'times');
             jLines.forEach((ln, li) => {
               ensureSpace(LINE_H);
-              if (li === jLines.length - 1) doc.text(ln, mL + 2, curY);
-              else drawJustifiedLine(doc, ln, mL + 2, curY, contentW - 4);
+              drawRichLine(doc, ln, mL + 2, curY, contentW - 4, li !== jLines.length - 1, 'left', 'times');
               curY += LINE_H;
             });
           }
@@ -5116,7 +5977,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
       if (item.caption) {
         doc.setFont('times', 'italic');
         doc.setFontSize(10.5);
-        doc.text(`Gambar ${i + 1}. ${item.caption}`, pageW / 2, curY, { align: 'center', maxWidth: contentW });
+        doc.text(`Gambar ${i + 1}. ${stripFormatMarkers(item.caption)}`, pageW / 2, curY, { align: 'center', maxWidth: contentW });
         curY += 7;
       } else curY += 6;
     }
@@ -5155,18 +6016,20 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, diagPng, isFi
   }
 }
 
-async function generateReportPDF(report, skList, lampList, diagPng) {
+async function generateReportPDF(report, skList, lampList, chapters = null) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  await appendReportToPdfDoc(doc, report, skList, lampList, diagPng, true);
-  const safeTitle = (report.judulLaporan || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+  await appendReportToPdfDoc(doc, report, skList, lampList, chapters, true);
+  const safeTitle = (stripFormatMarkers(report.judulLaporan) || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
   doc.save(`Laporan_${safeTitle}.pdf`);
 }
+
 // -------------------- 2. GENERATOR WORD (.DOCX ASLI A4) --------------------
-async function generateReportDOCX(report, skList, lampList, diagPng) {
+async function generateReportDOCX(report, skList, lampList, prebuiltChapters = null) {
   const {
     Document, Packer, Paragraph, TextRun, ImageRun, AlignmentType,
-    PageBreak, Footer, PageNumber, NumberFormat, SectionType, TabStopType
+    PageBreak, Footer, PageNumber, NumberFormat, SectionType, TabStopType,
+    Table, TableRow, TableCell, WidthType, BorderStyle, VerticalAlign, ShadingType
   } = window.docx;
 
   const A4_PROPS = {
@@ -5181,14 +6044,14 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
     })
   });
 
-  const chapters = buildDynamicChapters(report);
+  const chapters = Array.isArray(prebuiltChapters) ? prebuiltChapters : await prepareChaptersWithDiagrams(report);
   const validSk = skList.filter(s => s.dataUrl);
   const validLamp = lampList.filter(l => l.dataUrl);
   const sections = [];
 
   const coverChildren = [
     new Paragraph({ spacing: { before: 1000, after: 200 }, alignment: AlignmentType.CENTER, children: [new TextRun({ text: 'LAPORAN KEGIATAN', bold: true, size: 36, font: 'Times New Roman' })] }),
-    new Paragraph({ spacing: { after: 900 }, alignment: AlignmentType.CENTER, children: [new TextRun({ text: `“${report.judulLaporan || 'NAMA KEGIATAN'}”`, bold: true, size: 30, font: 'Times New Roman' })] })
+    new Paragraph({ spacing: { after: 900 }, alignment: AlignmentType.CENTER, children: buildDocxTextRuns(`“${report.judulLaporan || 'NAMA KEGIATAN'}”`, { bold: true, size: 30 }) })
   ];
   if (STATE.coverLogoDataUrl) {
     const dim = await getImageDimensions(STATE.coverLogoDataUrl);
@@ -5225,8 +6088,8 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
 
   tocItems.push({ label: 'DAFTAR ISI', pg: toRoman(romanEst), bold: true, indent: 0 });
   chapters.forEach((ch, ci) => {
-    tocItems.push({ label: `${ch.babLabel} ${ch.title}`, pg: String(ci + 1), bold: true, indent: 0 });
-    ch.subs.forEach(s => tocItems.push({ label: `${s.letter}. ${s.title}`, pg: String(ci + 1), bold: false, indent: 360 }));
+    tocItems.push({ label: `${ch.babLabel} ${stripFormatMarkers(ch.title).toUpperCase()}`, pg: String(ci + 1), bold: true, indent: 0 });
+    ch.subs.forEach(s => tocItems.push({ label: `${s.letter}. ${stripFormatMarkers(s.title)}`, pg: String(ci + 1), bold: false, indent: 360 }));
   });
   if (validLamp.length) tocItems.push({ label: 'LAMPIRAN', pg: String(chapters.length + 1), bold: true, indent: 0 });
 
@@ -5254,15 +6117,18 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
     alignment: opts.align || AlignmentType.JUSTIFIED,
     indent: opts.indent,
     keepNext: !!opts.keepNext,
-    spacing: { after: opts.after !== undefined ? opts.after : 100, line: 360 },
-    children: [new TextRun({ text: txt, bold: !!opts.bold, italics: !!opts.italic, size: opts.size || 24, font: 'Times New Roman' })]
+    spacing: { after: opts.after !== undefined ? opts.after : 100, line: opts.line || 360 },
+    children: buildDocxTextRuns(txt, opts)
   });
+
+  const thinBorder = { style: BorderStyle.SINGLE, size: 4, color: '333333' };
+  const cellBorders = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder };
 
   for (let ci = 0; ci < chapters.length; ci++) {
     const ch = chapters[ci];
     if (ci > 0) bodyChildren.push(new Paragraph({ children: [new PageBreak()] }));
     bodyChildren.push(pText(ch.babLabel, { align: AlignmentType.CENTER, bold: true, size: 26, after: 20, keepNext: true }));
-    bodyChildren.push(pText(ch.title, { align: AlignmentType.CENTER, bold: true, size: 26, after: 200, keepNext: true }));
+    bodyChildren.push(pText(ch.title.toUpperCase(), { align: AlignmentType.CENTER, bold: true, size: 26, after: 200, keepNext: true }));
 
     for (const sub of ch.subs) {
       bodyChildren.push(pText(`${sub.letter}. ${sub.title}`, { align: AlignmentType.LEFT, bold: true, size: 24, after: 100, keepNext: true }));
@@ -5280,12 +6146,63 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
           bodyChildren.push(pText(`Hari/Tanggal\t: ${tglText}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 20 }));
           bodyChildren.push(pText(`Lokasi\t\t: ${w.tempat}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 120 }));
         });
-      } else if (sub.type === 'diagram' && diagPng) {
-        const s = Math.min(500 / diagPng.width, 390 / diagPng.height);
+      } else if (sub.type === 'table' && sub.tableData) {
+        const tbl = sub.tableData;
+        if (tbl.intro) {
+          String(tbl.intro).split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
+        }
+        if (tbl.caption) {
+          bodyChildren.push(pText(tbl.caption, { align: AlignmentType.CENTER, bold: true, size: 23, after: 80, keepNext: true }));
+        }
+        const rawH = tbl.headers || [];
+        const rawR = tbl.rows || [];
+        const numCols = Math.max(rawH.length, ...(rawR.map(r => r.length)), 1);
+        const colW = Math.floor(9026 / numCols);
+
+        const headerRow = new TableRow({
+          tableHeader: true,
+          children: Array.from({ length: numCols }, (_, hi) => new TableCell({
+            width: { size: colW, type: WidthType.DXA },
+            verticalAlign: VerticalAlign.CENTER,
+            borders: cellBorders,
+            shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
+            margins: { top: 80, bottom: 80, left: 100, right: 100 },
+            children: String(rawH[hi] || '').split(/\r?\n/).map(ln => new Paragraph({
+              alignment: AlignmentType.CENTER,
+              spacing: { before: 0, after: 0, line: 276 },
+              children: buildDocxTextRuns(ln, { bold: true, size: 21 })
+            }))
+          }))
+        });
+
+        const dataRows = rawR.map(r => new TableRow({
+          children: Array.from({ length: numCols }, (_, ci2) => new TableCell({
+            width: { size: colW, type: WidthType.DXA },
+            verticalAlign: VerticalAlign.TOP,
+            borders: cellBorders,
+            margins: { top: 80, bottom: 80, left: 100, right: 100 },
+            children: String(r[ci2] || '').split(/\r?\n/).map(ln => new Paragraph({
+              alignment: AlignmentType.LEFT,
+              spacing: { before: 0, after: 40, line: 276 },
+              children: buildDocxTextRuns(ln, { size: 21 })
+            }))
+          }))
+        }));
+
+        bodyChildren.push(new Table({
+          width: { size: 9026, type: WidthType.DXA },
+          rows: [headerRow, ...dataRows]
+        }));
+        bodyChildren.push(new Paragraph({ spacing: { after: 140 }, children: [] }));
+      } else if (sub.type === 'diagram' && sub.png) {
+        if (sub.intro) {
+          String(sub.intro).split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
+        }
+        const s = Math.min(520 / sub.png.width, 410 / sub.png.height);
         bodyChildren.push(new Paragraph({
           alignment: AlignmentType.CENTER,
           spacing: { before: 80, after: 160 },
-          children: [new ImageRun({ data: dataUrlToUint8Array(diagPng.dataUrl), transformation: { width: Math.round(diagPng.width * s), height: Math.round(diagPng.height * s) } })]
+          children: [new ImageRun({ data: dataUrlToUint8Array(sub.png.dataUrl), transformation: { width: Math.round(sub.png.width * s), height: Math.round(sub.png.height * s) } })]
         }));
       } else if (sub.type === 'blocks') {
         if (sub.intro) bodyChildren.push(pText(sub.intro, { indent: { firstLine: 567 } }));
@@ -5320,30 +6237,31 @@ async function generateReportDOCX(report, skList, lampList, diagPng) {
 
   const doc = new Document({ sections });
   const blob = await Packer.toBlob(doc);
-  const safeTitle = (report.judulLaporan || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+  const safeTitle = (stripFormatMarkers(report.judulLaporan) || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
   downloadBlob(blob, `Laporan_${safeTitle}.docx`);
 }
 
 // -------------------- 3. GENERATOR EXCEL RINGKASAN LAPORAN --------------------
-async function generateReportExcel(report) {
+async function generateReportExcel(report, prebuiltChapters = null) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Laporan Kegiatan');
+  const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
   ws.columns = [{ width: 32 }, { width: 85 }];
   const addRow = (k, v, bold = false) => {
-    const r = ws.addRow([k, v]);
+    const r = ws.addRow([stripFormatMarkers(k), toExcelRichText(v, bold, false)]);
     r.getCell(1).font = { bold: true };
-    r.getCell(2).font = { bold };
-    r.getCell(2).alignment = { wrapText: true, vertical: 'top' };
-    r.eachCell(c => { c.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } }; });
+    if (!hasInlineFormatting(v)) r.getCell(2).font = { bold };
+    r.getCell(2).alignment = { wrapText: true, vertical: 'top', horizontal: 'left' };
+    r.eachCell(c => { c.border = thin; });
   };
 
   addRow('Judul Laporan', report.judulLaporan || '-', true);
   if (report.unitKerja && normKey(report.unitKerja) !== 'administrator pusat') addRow('Unit Kerja (Internal)', report.unitKerja);
   addRow('Kelompok SK', `${report.judulSk || '-'} (No. SK: ${report.nomorSk || '-'}, Tgl: ${formatTanggalIndo(report.tanggalSk, false) || '-'})`);
 
-  const chapters = buildDynamicChapters(report);
+  const chapters = Array.isArray(prebuiltChapters) ? prebuiltChapters : buildDynamicChapters(report);
   chapters.forEach(ch => {
-    addRow(ch.babLabel, ch.title, true);
+    addRow(ch.babLabel, ch.title.toUpperCase(), true);
     ch.subs.forEach(sub => {
       const label = `${sub.letter}. ${sub.title}`;
       if (sub.type === 'paragraphs') {
@@ -5354,16 +6272,35 @@ async function generateReportExcel(report) {
       } else if (sub.type === 'waktu') {
         addRow(label, sub.items.map((w, i) => `${i + 1}. ${w.subKegiatan ? w.subKegiatan + ' | ' : ''}${formatTanggalIndo(w.tanggalMulai)}${w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai ? ' s.d. ' + formatTanggalIndo(w.tanggalSelesai) : ''} | ${w.tempat}`).join('\n'));
       } else if (sub.type === 'diagram') {
-        addRow(label, sub.items.map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n'));
+        const body = (sub.intro ? sub.intro + '\n' : '') + sub.items.map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n');
+        addRow(label, body);
       } else if (sub.type === 'blocks') {
         const body = (sub.intro ? sub.intro + '\n' : '') + sub.blocks.map((b, i) => `${i + 1}. ${b.judul}${b.subItems && b.subItems.length ? '\n   - ' + b.subItems.join('\n   - ') : ''}`).join('\n');
         addRow(label, body);
+      } else if (sub.type === 'table' && sub.tableData) {
+        const tbl = sub.tableData;
+        addRow(label, [tbl.intro, tbl.caption].filter(Boolean).join('\n') || '(Tabel)');
+        const hRow = ws.addRow((tbl.headers || []).map(h => toExcelRichText(h, true, false)));
+        hRow.height = 24;
+        hRow.eachCell(c => {
+          if (typeof c.value === 'string') c.font = { bold: true };
+          c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+          c.border = thin;
+        });
+        (tbl.rows || []).forEach(rArr => {
+          const dRow = ws.addRow(rArr.map(cv => toExcelRichText(cv, false, false)));
+          dRow.eachCell(c => {
+            c.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+            c.border = thin;
+          });
+        });
       }
     });
   });
 
   const buf = await wb.xlsx.writeBuffer();
-  const safeTitle = (report.judulLaporan || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
+  const safeTitle = (stripFormatMarkers(report.judulLaporan) || 'Laporan_Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 60);
   downloadBlob(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `Laporan_${safeTitle}.xlsx`);
 }
 
@@ -6088,9 +7025,8 @@ async function handleBulkPrintLaporanPdf() {
     for (let i = 0; i < prepared.length; i++) {
       const { rep, skList, lampList } = prepared[i];
       setLoading(true, `Menyusun PDF laporan ${i + 1}/${prepared.length}: ${rep.judulLaporan || ''}`, 45 + Math.round(((i + 1) / prepared.length) * 50));
-      const diagSvg = (rep.diagramAlur || []).length ? buildFlowchartSVG(rep.diagramAlur, rep.diagramLayout || 'vertical') : null;
-      const diagPng = diagSvg ? await svgToPngDataUrl(diagSvg) : null;
-      await appendReportToPdfDoc(doc, rep, skList, lampList, diagPng, i === 0);
+      const chaps = await prepareChaptersWithDiagrams(rep);
+    await appendReportToPdfDoc(doc, rep, skList, lampList, chaps, i === 0);
       logClientActivity('CETAK_LAPORAN', 'LAPORAN', rep.id, rep.judulLaporan || rep.id, 'Cetak Laporan Terpilih (PDF Gabungan)', { printFormat: 'PDF' });
     }
 
@@ -7158,5 +8094,26 @@ document.addEventListener('DOMContentLoaded', () => {
   const btnRefreshUsers = document.getElementById('btn-refresh-users');
   if (btnRefreshUsers) btnRefreshUsers.addEventListener('click', () => loadUsersList(false));
 
+   // Toolbar Bold & Italic + Shortcut Ctrl+B / Ctrl+I di Form Laporan
+  const reportFormEl = document.getElementById('report-form');
+  if (reportFormEl) {
+    reportFormEl.addEventListener('focusin', (e) => {
+      if (e.target && (e.target.tagName === 'TEXTAREA' || (e.target.tagName === 'INPUT' && e.target.type === 'text'))) {
+        STATE.lastFocusedField = e.target;
+      }
+    });
+    reportFormEl.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === 'b') { e.preventDefault(); applyInlineFormat('bold'); }
+        else if (k === 'i') { e.preventDefault(); applyInlineFormat('italic'); }
+      }
+    });
+  }
+  const btnFmtBold = document.getElementById('btn-fmt-bold');
+  const btnFmtItalic = document.getElementById('btn-fmt-italic');
+  if (btnFmtBold) btnFmtBold.addEventListener('click', () => applyInlineFormat('bold'));
+  if (btnFmtItalic) btnFmtItalic.addEventListener('click', () => applyInlineFormat('italic'));
+   
   initAuthUI();
 });
