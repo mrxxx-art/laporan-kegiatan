@@ -7471,7 +7471,7 @@ const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = nu
     curY += 3.5;
 
     for (const sub of ch.subs) {
-      if (sub.type === 'diagram' && sub.png) {
+      if ((sub.type === 'diagram' || sub.type === 'chart') && sub.png) {
         if (maxY - curY < 62) newArabicPage();
       } else {
         ensureSpace(18);
