@@ -4285,6 +4285,7 @@ function parseTableBlockFromExcelLines(lines, defaultCaption = '', defaultCapPos
   let caption = defaultCaption;
   let captionPos = defaultCapPos;
   let colModes = [];
+  let colAligns = [];
   const dataLines = [];
 
   (lines || []).forEach(rawLn => {
@@ -4303,33 +4304,34 @@ function parseTableBlockFromExcelLines(lines, defaultCaption = '', defaultCapPos
       colModes = rest.split('|').map(x => (/fit|sesuai|isi|auto/i.test(x) ? 'fit' : 'standar'));
       return;
     }
-     if (/^(perataan\s*kolom|rata\s*kolom|align)\s*:/i.test(ln)) {
-    const rest = ln.replace(/^(perataan\s*kolom|rata\s*kolom|align)\s*:\s*/i, '').trim();
-    colAligns = rest.split('|').map(x => {
-      const k = x.trim().toLowerCase();
-      if (/mid|tengah|center/.test(k)) return 'center';
-      if (/kanan|right/.test(k)) return 'right';
-      if (/justify|kiri[\s-]*kanan/.test(k)) return 'justify';
-      return 'left';
-    });
-    return;
-  }
+    if (/^(perataan\s*kolom|rata\s*kolom|align)\s*:/i.test(ln)) {
+      const rest = ln.replace(/^(perataan\s*kolom|rata\s*kolom|align)\s*:\s*/i, '').trim();
+      colAligns = rest.split('|').map(x => {
+        const k = x.trim().toLowerCase();
+        if (/mid|tengah|center/.test(k)) return 'center';
+        if (/kanan|right/.test(k)) return 'right';
+        if (/justify|kiri[\s-]*kanan/.test(k)) return 'justify';
+        return 'left';
+      });
+      return;
+    }
     dataLines.push(ln);
   });
 
   if (!dataLines.length) {
-    return { intro, caption, captionPos, headers: [], colModes: [], rows: [] };
+    return { intro, caption, captionPos, headers: [], colModes: [], colAligns: [], rows: [] };
   }
   const headers = dataLines[0].split('|').map(decodeTableCellExcel);
   const numCols = Math.max(1, headers.length);
   const normModes = Array.from({ length: numCols }, (_, i) => (colModes[i] === 'fit' ? 'fit' : 'standar'));
+  const normAligns = Array.from({ length: numCols }, (_, i) => normalizeColAlignVal(colAligns[i]));
   const rows = dataLines.slice(1).map(ln => {
     const cells = ln.split('|').map(decodeTableCellExcel);
     while (cells.length < numCols) cells.push('');
     return cells.slice(0, numCols);
   }).filter(r => r.some(c => c !== ''));
 
-  return { intro, caption, captionPos, headers, colModes: normModes, rows };
+  return { intro, caption, captionPos, headers, colModes: normModes, colAligns: normAligns, rows };
 }
 
 function serializeTableBlockForExcel(tbl, includeIntroAndCaption = true) {
@@ -7094,15 +7096,6 @@ async function prepareChaptersWithDiagrams(report) {
         } else if (emb.kind === 'chart' && emb.chartData) {
           const svgObj = buildChartSVG(emb.chartData);
           emb.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
-           } else if (emb.kind === 'chart' && emb.chartData) {
-        const cd = emb.chartData;
-        addExcelTableBlock('Sisipan Grafik', {
-          intro: cd.title || '',
-          caption: emb.caption || cd.caption || '',
-          captionPos: emb.captionPos || 'bottom',
-          headers: ['Kategori', ...(cd.series || ['Nilai'])],
-          rows: (cd.rows || []).map(r => [r.label || '', ...(r.values || [])])
-        });
         }
       }
     }
@@ -7454,7 +7447,6 @@ const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = nu
       } else if (emb.kind === 'diagram' && emb.png) {
         renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.90);
       } else if (emb.kind === 'chart' && emb.png) {
-        pushDocxVisual(emb.png.dataUrl, emb.png.width, emb.png.height, emb.caption, emb.captionPos || 'bottom', 520, 380);
         renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.92, 118);
       } else if (emb.kind === 'image' && emb.dataUrl) {
         const dim = await getImageDimensions(emb.dataUrl);
@@ -7856,6 +7848,8 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
         pushDocxTable(emb.tableData, emb.caption, emb.captionPos || 'top');
       } else if (emb.kind === 'diagram' && emb.png) {
         pushDocxVisual(emb.png.dataUrl, emb.png.width, emb.png.height, emb.caption, emb.captionPos || 'bottom', 520, 410);
+      } else if (emb.kind === 'chart' && emb.png) {
+        pushDocxVisual(emb.png.dataUrl, emb.png.width, emb.png.height, emb.caption, emb.captionPos || 'bottom', 520, 380);
       } else if (emb.kind === 'image' && emb.dataUrl) {
         const dim = await getImageDimensions(emb.dataUrl);
         pushDocxVisual(emb.dataUrl, dim.w, dim.h, emb.caption, emb.captionPos || 'bottom', 500, 340);
@@ -8035,8 +8029,17 @@ async function generateReportExcel(report, prebuiltChapters = null) {
       } else if (emb.kind === 'diagram') {
         const body = (emb.diagramItems || []).map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n');
         addRow('Sisipan Diagram', [emb.caption, body].filter(Boolean).join('\n'));
-      } else if (emb.kind === 'image') {
+     } else if (emb.kind === 'image') {
         addRow('Sisipan Gambar', [emb.caption, emb.name].filter(Boolean).join(' — ') || '(Gambar)');
+      } else if (emb.kind === 'chart' && emb.chartData) {
+        const cd = emb.chartData;
+        addExcelTableBlock('Sisipan Grafik', {
+          intro: cd.title || '',
+          caption: emb.caption || cd.caption || '',
+          captionPos: emb.captionPos || 'bottom',
+          headers: ['Kategori', ...(cd.series || ['Nilai'])],
+          rows: (cd.rows || []).map(r => [r.label || '', ...(r.values || [])])
+        });
       }
     });
   };
