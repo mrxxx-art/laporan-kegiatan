@@ -2031,7 +2031,7 @@ function appendBlockRowToEl(box, item = {}) {
   renum();
 }
 
-// ===== BUILDER TABEL INTERAKTIF PER BAGIAN =====
+// ===== BUILDER TABEL INTERAKTIF (LEBAR KOLOM STANDAR / SESUAI ISI TEKS) =====
 function initTableEditorInSection(wrap, tblData = {}) {
   const thead = wrap.querySelector('.cs-tbl-thead');
   const tbody = wrap.querySelector('.cs-tbl-tbody');
@@ -2041,6 +2041,9 @@ function initTableEditorInSection(wrap, tblData = {}) {
   let headers = Array.isArray(tblData.headers) && tblData.headers.length
     ? tblData.headers.map(h => String(h ?? ''))
     : ['No', 'Tahapan / Uraian', 'Keterangan'];
+  let colModes = Array.isArray(tblData.colModes) && tblData.colModes.length
+    ? tblData.colModes.map(m => (m === 'fit' ? 'fit' : 'standar'))
+    : headers.map(() => 'standar');
   let rows = Array.isArray(tblData.rows) && tblData.rows.length
     ? tblData.rows.map(r => (Array.isArray(r) ? r.map(c => String(c ?? '')) : []))
     : [['1', '', ''], ['2', '', '']];
@@ -2048,6 +2051,8 @@ function initTableEditorInSection(wrap, tblData = {}) {
   const syncFromDom = () => {
     const hInputs = Array.from(thead.querySelectorAll('.cs-tbl-h-inp'));
     if (hInputs.length) headers = hInputs.map(i => i.value);
+    const mSelects = Array.from(thead.querySelectorAll('.cs-tbl-col-mode'));
+    if (mSelects.length) colModes = mSelects.map(s => (s.value === 'fit' ? 'fit' : 'standar'));
     const bodyTrs = Array.from(tbody.querySelectorAll('tr'));
     if (bodyTrs.length) {
       rows = bodyTrs.map(tr => Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value));
@@ -2056,6 +2061,8 @@ function initTableEditorInSection(wrap, tblData = {}) {
 
   const renderGrid = () => {
     const numCols = Math.max(1, headers.length);
+    while (colModes.length < numCols) colModes.push('standar');
+    if (colModes.length > numCols) colModes = colModes.slice(0, numCols);
     rows = rows.map(r => {
       const copy = r.slice(0, numCols);
       while (copy.length < numCols) copy.push('');
@@ -2067,12 +2074,17 @@ function initTableEditorInSection(wrap, tblData = {}) {
     thead.innerHTML = '';
     const hTr = document.createElement('tr');
     headers.forEach((h, ci) => {
+      const modeVal = colModes[ci] === 'fit' ? 'fit' : 'standar';
       const th = document.createElement('th');
       th.innerHTML = `
         <div class="tbl-head-wrap">
           <input type="text" class="cs-tbl-h-inp" placeholder="Judul Kolom ${ci + 1}" value="${escapeHtml(h)}">
           ${numCols > 1 ? `<button type="button" class="btn-xs btn-del cs-tbl-del-col" data-ci="${ci}" title="Hapus Kolom">✕</button>` : ''}
         </div>
+        <select class="cs-tbl-col-mode tbl-col-mode-sel" title="Pengaturan lebar kolom ini saat dicetak">
+          <option value="standar" ${modeVal === 'standar' ? 'selected' : ''}>Lebar: Standar</option>
+          <option value="fit" ${modeVal === 'fit' ? 'selected' : ''}>Lebar: Sesuai Isi Teks</option>
+        </select>
       `;
       hTr.appendChild(th);
     });
@@ -2103,6 +2115,7 @@ function initTableEditorInSection(wrap, tblData = {}) {
         if (headers.length <= 1) return;
         const ci = Number(btn.dataset.ci);
         headers.splice(ci, 1);
+        colModes.splice(ci, 1);
         rows.forEach(r => r.splice(ci, 1));
         renderGrid();
       };
@@ -2121,8 +2134,8 @@ function initTableEditorInSection(wrap, tblData = {}) {
     syncFromDom();
     const targetCols = Math.min(15, Math.max(1, Number(colInp.value || 1)));
     const targetRows = Math.min(100, Math.max(1, Number(rowInp.value || 1)));
-    while (headers.length < targetCols) headers.push(`Kolom ${headers.length + 1}`);
-    if (headers.length > targetCols) headers = headers.slice(0, targetCols);
+    while (headers.length < targetCols) { headers.push(`Kolom ${headers.length + 1}`); colModes.push('standar'); }
+    if (headers.length > targetCols) { headers = headers.slice(0, targetCols); colModes = colModes.slice(0, targetCols); }
     while (rows.length < targetRows) rows.push(Array(targetCols).fill(''));
     if (rows.length > targetRows) rows = rows.slice(0, targetRows);
     renderGrid();
@@ -2130,6 +2143,7 @@ function initTableEditorInSection(wrap, tblData = {}) {
   wrap.querySelector('.btn-tbl-add-col').onclick = () => {
     syncFromDom();
     headers.push(`Kolom ${headers.length + 1}`);
+    colModes.push('standar');
     rows.forEach(r => r.push(''));
     renderGrid();
   };
@@ -2142,7 +2156,23 @@ function initTableEditorInSection(wrap, tblData = {}) {
   renderGrid();
 }
 
-// ===== BUILDER DIAGRAM INTERAKTIF PER BAGIAN =====
+function readTableFromContainer(wrap) {
+  const headers = Array.from(wrap.querySelectorAll('.cs-tbl-thead .cs-tbl-h-inp')).map(i => i.value.trim());
+  const colModes = Array.from(wrap.querySelectorAll('.cs-tbl-thead .cs-tbl-col-mode')).map(s => (s.value === 'fit' ? 'fit' : 'standar'));
+  const rows = Array.from(wrap.querySelectorAll('.cs-tbl-tbody tr')).map(tr =>
+    Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value.trim())
+  ).filter(r => r.some(c => c !== ''));
+  return {
+    intro: wrap.querySelector('.cs-tbl-intro')?.value.trim() || '',
+    caption: wrap.querySelector('.cs-tbl-caption')?.value.trim() || '',
+    captionPos: wrap.querySelector('.cs-tbl-cap-pos')?.value || 'top',
+    headers,
+    colModes,
+    rows
+  };
+}
+
+// ===== BUILDER DIAGRAM INTERAKTIF PER BAGIAN / SISIPAN =====
 function appendDiagramRowToEl(box, item = {}, onUpdate = null) {
   const row = document.createElement('div');
   row.className = 'dyn-row dyn-row-col';
@@ -2192,7 +2222,9 @@ function readDiagramFromSectionEl(wrap) {
   });
   const diagramMeta = {
     rightBoxText: wrap.querySelector('.cs-diag-right-box')?.value.trim() || '',
-    bottomCaption: wrap.querySelector('.cs-diag-bottom-cap')?.value.trim() || ''
+    bottomCaption: wrap.querySelector('.cs-diag-bottom-cap')?.value.trim() || '',
+    caption: wrap.querySelector('.cs-diag-caption')?.value.trim() || '',
+    captionPos: wrap.querySelector('.cs-diag-cap-pos')?.value || 'bottom'
   };
   return { layout, items, diagramMeta };
 }
@@ -2213,12 +2245,287 @@ function renderSectionFlowchartPreview(wrap) {
   prevBox.classList.toggle('hidden', !svgObj);
 }
 
+// ===== SISIPAN GAMBAR, TABEL & DIAGRAM DI DALAM SETIAP BAGIAN =====
+function getSectionUnitInfo(sectionWrap) {
+  const t = sectionWrap.querySelector('.cs-type')?.value || 'paragraphs';
+  if (t === 'paragraphs') {
+    const txt = sectionWrap.querySelector('.cs-text')?.value || '';
+    const count = txt.split(/\n+/).map(s => s.trim()).filter(Boolean).length;
+    return { count, label: 'Paragraf' };
+  }
+  if (t === 'list') {
+    const count = sectionWrap.querySelectorAll('.cs-list-box > .dyn-row').length;
+    return { count, label: 'Poin' };
+  }
+  if (t === 'blocks') {
+    const count = sectionWrap.querySelectorAll('.cs-blocks-box > .dyn-row').length;
+    return { count, label: 'Sub-Bagian' };
+  }
+  return { count: 0, label: t === 'table' ? 'Tabel' : 'Diagram' };
+}
+
+function refreshSectionEmbedPlacementOptions(sectionWrap) {
+  if (!sectionWrap) return;
+  const { count, label } = getSectionUnitInfo(sectionWrap);
+  sectionWrap.querySelectorAll('.section-embeds-list > .embed-card .emb-placement').forEach(sel => {
+    const curVal = sel.value || sel.dataset.savedVal || 'after';
+    const opts = [
+      { v: 'before', t: count > 0 ? `Di Awal Bagian (Sebelum ${label} 1)` : `Di Awal Bagian (Sebelum ${label} Utama)` }
+    ];
+    let maxIdx = count;
+    if (curVal.startsWith('after_')) {
+      const n = Number(curVal.slice(6)) || 0;
+      if (n > maxIdx) maxIdx = n;
+    }
+    for (let i = 1; i <= maxIdx; i++) {
+      opts.push({ v: `after_${i}`, t: `Setelah ${label} ${i}` });
+    }
+    opts.push({ v: 'after', t: 'Di Akhir Bagian (Setelah Semua Isi)' });
+
+    sel.innerHTML = opts.map(o => `<option value="${o.v}">${escapeHtml(o.t)}</option>`).join('');
+    sel.value = opts.some(o => o.v === curVal) ? curVal : 'after';
+    sel.dataset.savedVal = sel.value;
+  });
+}
+
+async function handleEmbedImageUpload(file, card) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    return showToast('Pilih file gambar (JPG / PNG / WebP).', 'warn');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    return showToast(`File ${file.name} melebihi batas 100 MB.`, 'error');
+  }
+  setLoading(true, `Mengoptimalkan & mengunggah gambar "${file.name}"...`, 35);
+  try {
+    const opt = await optimizeImageFile(file, 1450, 0.84);
+    const fileId = await uploadDataUrlToDrive(opt.dataUrl, file.name, opt.mimeType, 'section_img');
+    card.dataset.fileId = fileId;
+    card.dataset.fileName = file.name;
+    const img = card.querySelector('.emb-img-preview');
+    const lbl = card.querySelector('.emb-img-filename');
+    if (img) {
+      img.src = opt.dataUrl;
+      img.dataset.fileId = fileId;
+      img.classList.remove('hidden');
+    }
+    if (lbl) lbl.textContent = file.name;
+    showToast('Gambar sisipan berhasil diunggah.', 'success');
+  } catch (err) {
+    showToast('Gagal mengunggah gambar: ' + err.message, 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+function createEmbedCardElement(sectionWrap, emb = {}) {
+  const kind = ['image', 'table', 'diagram'].includes(emb.kind) ? emb.kind : 'image';
+  const eid = emb.id || ('emb_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
+  const defaultCapPos = kind === 'table' ? 'top' : 'bottom';
+  const capPos = emb.captionPos === 'top' || emb.captionPos === 'bottom' ? emb.captionPos : defaultCapPos;
+  const placement = emb.placement || 'after';
+  const badgeMap = {
+    image: '🖼️ Sisipan Gambar',
+    table: '📊 Sisipan Tabel',
+    diagram: '🔀 Sisipan Diagram'
+  };
+  const capPlaceholderMap = {
+    image: 'Mis: Gambar 1.1 Gambar Proses (opsional)',
+    table: 'Mis: Tabel 1.1 Alur Kegiatan (opsional)',
+    diagram: 'Mis: Gambar 2.1 Diagram Alur (opsional)'
+  };
+
+  const card = document.createElement('div');
+  card.className = 'embed-card';
+  card.dataset.embedId = eid;
+  card.dataset.embedKind = kind;
+  if (kind === 'image') {
+    card.dataset.fileId = emb.fileId || '';
+    card.dataset.fileName = emb.name || '';
+  }
+
+  let bodyHtml = '';
+  if (kind === 'image') {
+    const hasImg = !!emb.dataUrl;
+    bodyHtml = `
+      <div class="embed-img-wrap">
+        <img class="embed-img-preview emb-img-preview ${hasImg ? '' : 'hidden'}" data-file-id="${escapeHtml(emb.fileId || '')}" src="${emb.dataUrl || ''}" alt="Preview">
+        <div style="flex:1 1 220px;">
+          <input type="file" class="emb-img-file" accept="image/*">
+          <div class="muted emb-img-filename" style="font-size:12px;margin-top:4px;">${escapeHtml(emb.name || 'Belum ada gambar dipilih')}</div>
+        </div>
+      </div>
+    `;
+  } else if (kind === 'table') {
+    bodyHtml = `
+      <div class="tbl-builder-controls">
+        <div class="inline-controls">
+          <small><b>Kolom:</b></small>
+          <input type="number" class="cs-tbl-cols-num" min="1" max="15" value="3" style="width:62px;padding:4px 7px;">
+          <small><b>Baris:</b></small>
+          <input type="number" class="cs-tbl-rows-num" min="1" max="100" value="2" style="width:66px;padding:4px 7px;">
+          <button type="button" class="btn btn-xs btn-primary btn-tbl-apply-size">Terapkan Ukuran</button>
+        </div>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-xs btn-secondary btn-tbl-add-col">+ Kolom</button>
+          <button type="button" class="btn btn-xs btn-secondary btn-tbl-add-row">+ Baris</button>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="data-table compact-table tbl-editor-table">
+          <thead class="cs-tbl-thead"></thead>
+          <tbody class="cs-tbl-tbody"></tbody>
+        </table>
+      </div>
+    `;
+  } else if (kind === 'diagram') {
+    const dLayout = emb.layout || 'vertical';
+    const dMeta = emb.diagramMeta || {};
+    bodyHtml = `
+      <div class="inline-controls" style="margin-bottom:8px;">
+        <select class="cs-diag-layout" style="width:auto;">
+          <option value="vertical" ${dLayout === 'vertical' ? 'selected' : ''}>Tata Letak: Vertikal (Atas ke Bawah)</option>
+          <option value="zigzag" ${dLayout === 'zigzag' ? 'selected' : ''}>Tata Letak: 2 Kolom Alur Ular (Zig-Zag)</option>
+          <option value="grouped_branch" ${dLayout === 'grouped_branch' ? 'selected' : ''}>Tata Letak: Bingkai Putus-Putus + Tujuan Kanan (Model Bagan)</option>
+        </select>
+        <button type="button" class="btn btn-xs btn-secondary btn-cs-add-diag">+ Tambah Tahap</button>
+      </div>
+      <div class="diag-branch-opts ${dLayout === 'grouped_branch' ? '' : 'hidden'}">
+        <div>
+          <small class="muted"><b>Kotak Tujuan Samping Kanan (Opsional)</b></small>
+          <input type="text" class="cs-diag-right-box" placeholder="Mis: UPT Kearsipan" value="${escapeHtml(dMeta.rightBoxText || '')}">
+        </div>
+        <div>
+          <small class="muted"><b>Keterangan Kotak Putus-Putus Bawah (Opsional)</b></small>
+          <input type="text" class="cs-diag-bottom-cap" placeholder="Mis: Tahapan penyusutan arsip di bagian umum" value="${escapeHtml(dMeta.bottomCaption || '')}">
+        </div>
+      </div>
+      <div class="dynamic-list cs-diag-box"></div>
+      <div class="flowchart-preview cs-diag-preview hidden"></div>
+    `;
+  }
+
+  card.innerHTML = `
+    <div class="embed-card-head">
+      <span class="badge badge-blue">${badgeMap[kind]}</span>
+      <div class="inline-controls">
+        <button type="button" class="btn-xs btn-outline btn-emb-up" title="Geser Sisipan ke Atas">↑</button>
+        <button type="button" class="btn-xs btn-outline btn-emb-dn" title="Geser Sisipan ke Bawah">↓</button>
+        <button type="button" class="btn-xs btn-del btn-emb-del" title="Hapus Sisipan">✕ Hapus</button>
+      </div>
+    </div>
+    <div class="embed-meta-grid">
+      <div>
+        <small class="muted"><b>Penempatan</b></small>
+        <select class="emb-placement" data-saved-val="${escapeHtml(placement)}"></select>
+      </div>
+      <div>
+        <small class="muted"><b>Judul ${kind === 'table' ? 'Tabel' : (kind === 'diagram' ? 'Diagram' : 'Gambar')} (Opsional)</b></small>
+        <input type="text" class="emb-caption" placeholder="${capPlaceholderMap[kind]}" value="${escapeHtml(emb.caption || '')}">
+      </div>
+      <div>
+        <small class="muted"><b>Posisi Judul</b></small>
+        <select class="emb-cap-pos">
+          <option value="top" ${capPos === 'top' ? 'selected' : ''}>Di Atas</option>
+          <option value="bottom" ${capPos === 'bottom' ? 'selected' : ''}>Di Bawah</option>
+        </select>
+      </div>
+    </div>
+    ${bodyHtml}
+  `;
+
+  const placeSel = card.querySelector('.emb-placement');
+  placeSel.addEventListener('change', () => { placeSel.dataset.savedVal = placeSel.value; });
+
+  card.querySelector('.btn-emb-up').onclick = () => {
+    if (card.previousElementSibling) card.parentElement.insertBefore(card, card.previousElementSibling);
+  };
+  card.querySelector('.btn-emb-dn').onclick = () => {
+    if (card.nextElementSibling) card.parentElement.insertBefore(card.nextElementSibling, card);
+  };
+  card.querySelector('.btn-emb-del').onclick = () => card.remove();
+
+  if (kind === 'image') {
+    const fileInp = card.querySelector('.emb-img-file');
+    fileInp.addEventListener('change', e => {
+      handleEmbedImageUpload(e.target.files[0], card);
+      fileInp.value = '';
+    });
+  } else if (kind === 'table') {
+    initTableEditorInSection(card, emb.tableData || {});
+  } else if (kind === 'diagram') {
+    const dBox = card.querySelector('.cs-diag-box');
+    card.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(card));
+    card.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(card));
+    card.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(card));
+    card.querySelector('.cs-diag-bottom-cap').addEventListener('input', () => renderSectionFlowchartPreview(card));
+    const dArr = Array.isArray(emb.diagramItems) ? emb.diagramItems : [];
+    if (dArr.length) dArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(card)));
+    renderSectionFlowchartPreview(card);
+  }
+
+  return card;
+}
+
+function collectEmbedsFromSectionEl(sectionWrap) {
+  const out = [];
+  sectionWrap.querySelectorAll('.section-embeds-list > .embed-card').forEach(card => {
+    const id = card.dataset.embedId || ('emb_' + Date.now());
+    const kind = card.dataset.embedKind || 'image';
+    const placement = card.querySelector('.emb-placement')?.value || 'after';
+    const caption = card.querySelector('.emb-caption')?.value.trim() || '';
+    const captionPos = card.querySelector('.emb-cap-pos')?.value || (kind === 'table' ? 'top' : 'bottom');
+
+    if (kind === 'image') {
+      const fileId = card.dataset.fileId || '';
+      const name = card.dataset.fileName || '';
+      if (fileId) out.push({ id, kind, placement, caption, captionPos, fileId, name });
+    } else if (kind === 'table') {
+      const tableData = readTableFromContainer(card);
+      tableData.caption = caption;
+      tableData.captionPos = captionPos;
+      if (tableData.rows.length || tableData.headers.some(Boolean)) {
+        out.push({ id, kind, placement, caption, captionPos, tableData });
+      }
+    } else if (kind === 'diagram') {
+      const dObj = readDiagramFromSectionEl(card);
+      dObj.diagramMeta.caption = caption;
+      dObj.diagramMeta.captionPos = captionPos;
+      if (dObj.items.length) {
+        out.push({
+          id, kind, placement, caption, captionPos,
+          layout: dObj.layout,
+          diagramItems: dObj.items,
+          diagramMeta: dObj.diagramMeta
+        });
+      }
+    }
+  });
+  return out;
+}
+
+function collectSectionImageRefs(report) {
+  const refs = [];
+  const scanSubs = (subs) => {
+    (subs || []).forEach(s => {
+      (s && Array.isArray(s.embeds) ? s.embeds : []).forEach(emb => {
+        if (emb && emb.kind === 'image' && emb.fileId) refs.push(emb);
+      });
+    });
+  };
+  if (report && Array.isArray(report.unifiedBabs)) report.unifiedBabs.forEach(b => scanSubs(b.subs));
+  if (report && Array.isArray(report.extraBabs)) report.extraBabs.forEach(b => scanSubs(b.subs));
+  return refs;
+}
+
 function createCustomSectionElement(sec = {}) {
   const sid = sec.id || ('cs_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6));
   const stype = ['paragraphs', 'list', 'blocks', 'table', 'diagram'].includes(sec.type) ? sec.type : 'paragraphs';
   const isStd = !!sec.isStandard;
   const tbl = sec.tableData || {};
+  const tblCapPos = tbl.captionPos === 'bottom' ? 'bottom' : 'top';
   const dMeta = sec.diagramMeta || {};
+  const diagCapPos = dMeta.captionPos === 'top' ? 'top' : 'bottom';
   const dLayout = sec.layout || 'vertical';
 
   const wrap = document.createElement('div');
@@ -2228,7 +2535,7 @@ function createCustomSectionElement(sec = {}) {
     <div class="bab-sub-toolbar">
       <div class="bab-sub-title-wrap">
         <span class="bab-sub-letter">A.</span>
-        <strong class="cs-head-preview">${escapeHtml(sec.title || 'Bagian Tambahan Baru')}</strong>
+        <strong class="cs-head-preview">${escapeHtml(stripFormatMarkers(sec.title) || 'Bagian Tambahan Baru')}</strong>
       </div>
       <div class="inline-controls">
         <button type="button" class="btn-xs btn-outline" onclick="moveBabSubItem(this, -1)" title="Geser ke Atas">↑</button>
@@ -2242,7 +2549,7 @@ function createCustomSectionElement(sec = {}) {
         <input type="text" class="cs-title" placeholder="Contoh: Latar Belakang / Ruang Lingkup / Alur Kegiatan" value="${escapeHtml(sec.title || '')}">
       </div>
       <div>
-        <small class="muted"><b>Format Isi</b></small>
+        <small class="muted"><b>Format Isi Utama</b></small>
         <select class="cs-type">
           <option value="paragraphs" ${stype === 'paragraphs' ? 'selected' : ''}>Paragraf Narasi</option>
           <option value="list" ${stype === 'list' ? 'selected' : ''}>Daftar Poin Bernomor (1, 2, 3)</option>
@@ -2279,7 +2586,13 @@ function createCustomSectionElement(sec = {}) {
     <!-- 4. TABEL -->
     <div class="cs-body-table hidden">
       <textarea class="intro-input cs-tbl-intro" rows="2" placeholder="Teks pengantar di atas tabel (opsional)...">${escapeHtml(tbl.intro || (stype === 'table' ? (sec.intro || '') : ''))}</textarea>
-      <input type="text" class="intro-input cs-tbl-caption" placeholder="Judul Tabel (opsional), mis: Tabel 1.1 Alur Kegiatan" value="${escapeHtml(tbl.caption || '')}">
+      <div class="caption-row-grid">
+        <input type="text" class="intro-input cs-tbl-caption" style="margin-bottom:0;" placeholder="Judul Tabel (opsional), mis: Tabel 1.1 Alur Kegiatan" value="${escapeHtml(tbl.caption || '')}">
+        <select class="cs-tbl-cap-pos" title="Posisi judul tabel">
+          <option value="top" ${tblCapPos === 'top' ? 'selected' : ''}>Posisi Judul: Di Atas Tabel</option>
+          <option value="bottom" ${tblCapPos === 'bottom' ? 'selected' : ''}>Posisi Judul: Di Bawah Tabel</option>
+        </select>
+      </div>
       <div class="tbl-builder-controls">
         <div class="inline-controls">
           <small><b>Kolom:</b></small>
@@ -2304,6 +2617,13 @@ function createCustomSectionElement(sec = {}) {
     <!-- 5. DIAGRAM ALUR -->
     <div class="cs-body-diagram hidden">
       <textarea class="intro-input cs-diag-intro" rows="2" placeholder="Teks pengantar di atas diagram (opsional)...">${escapeHtml(stype === 'diagram' ? (sec.intro || '') : '')}</textarea>
+      <div class="caption-row-grid">
+        <input type="text" class="intro-input cs-diag-caption" style="margin-bottom:0;" placeholder="Judul Diagram (opsional), mis: Gambar 2.1 Diagram Alur" value="${escapeHtml(dMeta.caption || '')}">
+        <select class="cs-diag-cap-pos" title="Posisi judul diagram">
+          <option value="top" ${diagCapPos === 'top' ? 'selected' : ''}>Posisi Judul: Di Atas Diagram</option>
+          <option value="bottom" ${diagCapPos === 'bottom' ? 'selected' : ''}>Posisi Judul: Di Bawah Diagram</option>
+        </select>
+      </div>
       <div class="inline-controls" style="margin-bottom:10px;">
         <select class="cs-diag-layout" style="width:auto;">
           <option value="vertical" ${dLayout === 'vertical' ? 'selected' : ''}>Tata Letak: Vertikal (Atas ke Bawah)</option>
@@ -2325,6 +2645,19 @@ function createCustomSectionElement(sec = {}) {
       <div class="dynamic-list cs-diag-box"></div>
       <div class="flowchart-preview cs-diag-preview hidden"></div>
     </div>
+
+    <!-- PANEL SISIPAN GAMBAR / TABEL / DIAGRAM (BERLAKU DI SEMUA FORMAT BAGIAN) -->
+    <div class="section-embeds-box">
+      <div class="section-embeds-head">
+        <small class="muted"><b>📎 Sisipkan Gambar / Tabel / Diagram di bagian ini (bisa atur penempatannya):</b></small>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-xs btn-outline btn-add-emb-img">+ 🖼️ Gambar</button>
+          <button type="button" class="btn btn-xs btn-outline btn-add-emb-tbl">+ 📊 Tabel</button>
+          <button type="button" class="btn btn-xs btn-outline btn-add-emb-diag">+ 🔀 Diagram</button>
+        </div>
+      </div>
+      <div class="section-embeds-list"></div>
+    </div>
   `;
 
   const titleInp = wrap.querySelector('.cs-title');
@@ -2338,6 +2671,7 @@ function createCustomSectionElement(sec = {}) {
   const lBox = wrap.querySelector('.cs-list-box');
   const bBox = wrap.querySelector('.cs-blocks-box');
   const dBox = wrap.querySelector('.cs-diag-box');
+  const embedsList = wrap.querySelector('.section-embeds-list');
 
   let tableInitialized = false;
   const ensureTableReady = () => {
@@ -2346,6 +2680,8 @@ function createCustomSectionElement(sec = {}) {
       tableInitialized = true;
     }
   };
+
+  const syncPlacements = () => refreshSectionEmbedPlacementOptions(wrap);
 
   const syncTypeView = () => {
     const t = typeSel.value;
@@ -2356,14 +2692,26 @@ function createCustomSectionElement(sec = {}) {
     dBody.classList.toggle('hidden', t !== 'diagram');
     if (t === 'table') ensureTableReady();
     if (t === 'diagram') renderSectionFlowchartPreview(wrap);
+    syncPlacements();
   };
 
   titleInp.addEventListener('input', () => {
     titlePrev.textContent = stripFormatMarkers(titleInp.value.trim()) || 'Bagian Tambahan Baru';
   });
+  wrap.querySelector('.cs-text').addEventListener('input', syncPlacements);
   typeSel.addEventListener('change', syncTypeView);
-  wrap.querySelector('.btn-cs-add-point').onclick = () => appendSimpleRowToEl(lBox, 'Tulis poin...');
-  wrap.querySelector('.btn-cs-add-block').onclick = () => appendBlockRowToEl(bBox, {});
+
+  wrap.querySelector('.btn-cs-add-point').onclick = () => {
+    appendSimpleRowToEl(lBox, 'Tulis poin...');
+    syncPlacements();
+  };
+  wrap.querySelector('.btn-cs-add-block').onclick = () => {
+    appendBlockRowToEl(bBox, {});
+    syncPlacements();
+  };
+  lBox.addEventListener('click', (e) => { if (e.target.classList.contains('btn-del')) setTimeout(syncPlacements, 0); });
+  bBox.addEventListener('click', (e) => { if (e.target.classList.contains('btn-del')) setTimeout(syncPlacements, 0); });
+
   wrap.querySelector('.btn-cs-add-diag').onclick = () => appendDiagramRowToEl(dBox, {}, () => renderSectionFlowchartPreview(wrap));
   wrap.querySelector('.cs-diag-layout').addEventListener('change', () => renderSectionFlowchartPreview(wrap));
   wrap.querySelector('.cs-diag-right-box').addEventListener('input', () => renderSectionFlowchartPreview(wrap));
@@ -2372,6 +2720,15 @@ function createCustomSectionElement(sec = {}) {
     wrap.remove();
     refreshAllBabSectionLetters();
   };
+
+  const addEmbedOfKind = (kind, data = {}) => {
+    const card = createEmbedCardElement(wrap, { ...data, kind });
+    embedsList.appendChild(card);
+    syncPlacements();
+  };
+  wrap.querySelector('.btn-add-emb-img').onclick = () => addEmbedOfKind('image');
+  wrap.querySelector('.btn-add-emb-tbl').onclick = () => addEmbedOfKind('table');
+  wrap.querySelector('.btn-add-emb-diag').onclick = () => addEmbedOfKind('diagram');
 
   if (Array.isArray(sec.items) && sec.items.length && stype !== 'diagram') {
     sec.items.forEach(it => appendSimpleRowToEl(lBox, 'Tulis poin...', it));
@@ -2383,6 +2740,9 @@ function createCustomSectionElement(sec = {}) {
   const diagArr = Array.isArray(sec.diagramItems) ? sec.diagramItems : (stype === 'diagram' && Array.isArray(sec.items) ? sec.items : []);
   if (diagArr.length) {
     diagArr.forEach(di => appendDiagramRowToEl(dBox, di, () => renderSectionFlowchartPreview(wrap)));
+  }
+  if (Array.isArray(sec.embeds) && sec.embeds.length) {
+    sec.embeds.forEach(emb => embedsList.appendChild(createEmbedCardElement(wrap, emb)));
   }
 
   syncTypeView();
@@ -2468,33 +2828,27 @@ function readSectionFromEl(el, includeEmptyIfStandard = false) {
 
   let tableData = null;
   if (type === 'table') {
-    const headers = Array.from(el.querySelectorAll('.cs-tbl-thead .cs-tbl-h-inp')).map(i => i.value.trim());
-    const rows = Array.from(el.querySelectorAll('.cs-tbl-tbody tr')).map(tr =>
-      Array.from(tr.querySelectorAll('.cs-tbl-c-inp')).map(t => t.value.trim())
-    ).filter(r => r.some(c => c !== ''));
-    tableData = {
-      intro: el.querySelector('.cs-tbl-intro')?.value.trim() || '',
-      caption: el.querySelector('.cs-tbl-caption')?.value.trim() || '',
-      headers,
-      rows
-    };
+    tableData = readTableFromContainer(el.querySelector('.cs-body-table') || el);
   }
 
   let diagramItems = [];
   let layout = 'vertical';
-  let diagramMeta = { rightBoxText: '', bottomCaption: '' };
+  let diagramMeta = { rightBoxText: '', bottomCaption: '', caption: '', captionPos: 'bottom' };
   if (type === 'diagram') {
-    const dObj = readDiagramFromSectionEl(el);
+    const dObj = readDiagramFromSectionEl(el.querySelector('.cs-body-diagram') || el);
     layout = dObj.layout;
     diagramItems = dObj.items;
     diagramMeta = dObj.diagramMeta;
   }
 
+  const embeds = collectEmbedsFromSectionEl(el);
+
   const hasContent = (type === 'paragraphs' && !!text)
     || (type === 'list' && items.length > 0)
     || (type === 'blocks' && blocks.length > 0)
     || (type === 'table' && tableData && (tableData.rows.length > 0 || tableData.headers.some(Boolean)))
-    || (type === 'diagram' && diagramItems.length > 0);
+    || (type === 'diagram' && diagramItems.length > 0)
+    || embeds.length > 0;
 
   if (!hasContent && !includeEmptyIfStandard) return null;
   return {
@@ -2508,7 +2862,8 @@ function readSectionFromEl(el, includeEmptyIfStandard = false) {
     tableData,
     layout,
     diagramItems,
-    diagramMeta
+    diagramMeta,
+    embeds
   };
 }
 
@@ -4138,9 +4493,17 @@ async function populateFormForEdit(report, replaceRoute = false) {
   switchView('buat-laporan', { skipRoute: true });
   showStage(2, replaceRoute);
 
-  await ensureMediaDataUrls([...STATE.skMedia, ...STATE.lampiranMedia]);
+  const secImgRefs = collectSectionImageRefs(report);
+  await ensureMediaDataUrls([...STATE.skMedia, ...STATE.lampiranMedia, ...secImgRefs]);
   renderMediaList('sk');
   renderMediaList('lampiran');
+  secImgRefs.forEach(ref => {
+    if (!ref.dataUrl) return;
+    document.querySelectorAll(`.emb-img-preview[data-file-id="${CSS.escape(ref.fileId)}"]`).forEach(img => {
+      img.src = ref.dataUrl;
+      img.classList.remove('hidden');
+    });
+  });
 }
 // ==================== DAFTAR LAPORAN (KELOMPOK + KOTOR/BERSIH + DETAIL KEGIATAN) ====================
 async function loadReportsList(silent = false) {
@@ -5495,46 +5858,146 @@ function validateBeforePrint(report) {
   return true;
 }
 
+function computeTableColumnWidthsMm(headers, rows, colModes, maxTotalMm, doc = null) {
+  const numCols = Math.max(headers.length, ...(rows.map(r => r.length)), 1);
+  const modes = Array.from({ length: numCols }, (_, i) => (colModes && colModes[i] === 'fit' ? 'fit' : 'standar'));
+  const fitIndices = [];
+  const stdIndices = [];
+  modes.forEach((m, i) => (m === 'fit' ? fitIndices.push(i) : stdIndices.push(i)));
+
+  if (!fitIndices.length) {
+    return Array(numCols).fill(maxTotalMm / numCols);
+  }
+
+  const widths = Array(numCols).fill(0);
+  const measureColFitMm = (ci) => {
+    let maxW = 8;
+    const hLines = String(headers[ci] || '').split(/\r?\n/);
+    const bLines = [];
+    rows.forEach(r => {
+      String(r[ci] || '').split(/\r?\n/).forEach(ln => bLines.push(ln));
+    });
+
+    if (doc) {
+      doc.setFontSize(10.5);
+      doc.setFont('times', 'bold');
+      hLines.forEach(ln => {
+        const w = doc.getTextWidth(stripFormatMarkers(ln));
+        if (w > maxW) maxW = w;
+      });
+      doc.setFont('times', 'normal');
+      bLines.forEach(ln => {
+        const w = doc.getTextWidth(stripFormatMarkers(ln));
+        if (w > maxW) maxW = w;
+      });
+      const padMm = 6.8;
+      const capMm = numCols === 1 ? maxTotalMm : maxTotalMm * 0.58;
+      return Math.max(9.5, Math.min(capMm, maxW + padMm));
+    }
+
+    let maxChars = 2;
+    hLines.forEach(ln => { maxChars = Math.max(maxChars, stripFormatMarkers(ln).length * 1.06); });
+    bLines.forEach(ln => { maxChars = Math.max(maxChars, stripFormatMarkers(ln).length); });
+    const capMm = numCols === 1 ? maxTotalMm : maxTotalMm * 0.58;
+    return Math.max(10, Math.min(capMm, maxChars * 2.05 + 6.8));
+  };
+
+  let sumFit = 0;
+  fitIndices.forEach(ci => {
+    const w = measureColFitMm(ci);
+    widths[ci] = w;
+    sumFit += w;
+  });
+
+  if (stdIndices.length > 0) {
+    const minStdEach = Math.min(18, maxTotalMm / numCols);
+    const maxAllowedFit = Math.max(fitIndices.length * 9, maxTotalMm - stdIndices.length * minStdEach);
+    if (sumFit > maxAllowedFit) {
+      const ratio = maxAllowedFit / sumFit;
+      sumFit = 0;
+      fitIndices.forEach(ci => { widths[ci] *= ratio; sumFit += widths[ci]; });
+    }
+    const remEach = Math.max(10, (maxTotalMm - sumFit) / stdIndices.length);
+    stdIndices.forEach(ci => { widths[ci] = remEach; });
+  } else if (sumFit > maxTotalMm) {
+    const ratio = maxTotalMm / sumFit;
+    fitIndices.forEach(ci => { widths[ci] *= ratio; });
+  }
+
+  return widths;
+}
+
+function getEmbedsForSlot(embeds, slotKey, totalItems = 0) {
+  const arr = Array.isArray(embeds) ? embeds : [];
+  if (slotKey === 'before') return arr.filter(e => e.placement === 'before');
+  if (slotKey === 'after') {
+    return arr.filter(e => {
+      const p = e.placement || 'after';
+      if (p === 'after') return true;
+      if (p.startsWith('after_')) {
+        const n = Number(p.slice(6)) || 0;
+        return n > totalItems || n <= 0;
+      }
+      return false;
+    });
+  }
+  return arr.filter(e => e.placement === slotKey);
+}
+
 function buildDynamicChapters(report) {
   const validWaktu = (report.waktuTempat || []).filter(w => w.tanggalMulai || w.tempat);
   const rawBabs = (Array.isArray(report.unifiedBabs) && report.unifiedBabs.length)
     ? report.unifiedBabs
     : convertLegacyReportToUnifiedBabs(report);
 
+  const normalizeEmbeds = (arr) => (Array.isArray(arr) ? arr : []).filter(e => {
+    if (!e) return false;
+    if (e.kind === 'image') return !!e.fileId;
+    if (e.kind === 'table') return e.tableData && ((e.tableData.rows || []).length > 0 || (e.tableData.headers || []).some(Boolean));
+    if (e.kind === 'diagram') return Array.isArray(e.diagramItems) && e.diagramItems.length > 0;
+    return false;
+  });
+
   const normalizeSubForExport = (s) => {
     if (!s) return null;
     if (s.type === 'waktu' || s.id === 'waktu') {
-      return validWaktu.length ? { key: 'waktu', title: s.title || report.waktuTitle || 'Waktu dan Tempat Pelaksanaan', type: 'waktu', items: validWaktu } : null;
+      return validWaktu.length ? { key: 'waktu', title: s.title || report.waktuTitle || 'Waktu dan Tempat Pelaksanaan', type: 'waktu', items: validWaktu, embeds: [] } : null;
     }
-    if (s.type === 'paragraphs' && s.text) {
-      return { key: s.id, title: s.title, type: 'paragraphs', text: s.text };
+    const embeds = normalizeEmbeds(s.embeds);
+    if (s.type === 'paragraphs' && (s.text || embeds.length)) {
+      return { key: s.id, title: s.title, type: 'paragraphs', text: s.text || '', embeds };
     }
-    if (s.type === 'list' && Array.isArray(s.items) && s.items.length) {
-      return { key: s.id, title: s.title, type: 'list', intro: s.intro || '', items: s.items };
+    if (s.type === 'list' && ((Array.isArray(s.items) && s.items.length) || embeds.length)) {
+      return { key: s.id, title: s.title, type: 'list', intro: s.intro || '', items: s.items || [], embeds };
     }
-    if (s.type === 'blocks' && Array.isArray(s.blocks) && s.blocks.length) {
-      return { key: s.id, title: s.title, type: 'blocks', intro: s.intro || '', blocks: s.blocks };
+    if (s.type === 'blocks' && ((Array.isArray(s.blocks) && s.blocks.length) || embeds.length)) {
+      return { key: s.id, title: s.title, type: 'blocks', intro: s.intro || '', blocks: s.blocks || [], embeds };
     }
-    if (s.type === 'table' && s.tableData) {
-      const headers = Array.isArray(s.tableData.headers) ? s.tableData.headers : [];
-      const rows = Array.isArray(s.tableData.rows) ? s.tableData.rows.filter(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== '')) : [];
-      if (headers.some(Boolean) || rows.length) {
+    if (s.type === 'table') {
+      const td = s.tableData || {};
+      const headers = Array.isArray(td.headers) ? td.headers : [];
+      const colModes = Array.isArray(td.colModes) ? td.colModes : [];
+      const rows = Array.isArray(td.rows) ? td.rows.filter(r => Array.isArray(r) && r.some(c => String(c || '').trim() !== '')) : [];
+      if (headers.some(Boolean) || rows.length || embeds.length) {
         return {
           key: s.id,
           title: s.title,
           type: 'table',
-          tableData: {
-            intro: s.tableData.intro || '',
-            caption: s.tableData.caption || '',
+          tableData: (headers.some(Boolean) || rows.length) ? {
+            intro: td.intro || '',
+            caption: td.caption || '',
+            captionPos: td.captionPos === 'bottom' ? 'bottom' : 'top',
             headers,
+            colModes,
             rows
-          }
+          } : null,
+          embeds
         };
       }
     }
     if (s.type === 'diagram') {
       const dItems = Array.isArray(s.diagramItems) ? s.diagramItems : (Array.isArray(s.items) ? s.items : []);
-      if (dItems.length) {
+      if (dItems.length || embeds.length) {
         return {
           key: s.id,
           title: s.title,
@@ -5542,7 +6005,8 @@ function buildDynamicChapters(report) {
           intro: s.intro || '',
           items: dItems,
           layout: s.layout || 'vertical',
-          diagramMeta: s.diagramMeta || {}
+          diagramMeta: s.diagramMeta || {},
+          embeds
         };
       }
     }
@@ -5552,16 +6016,12 @@ function buildDynamicChapters(report) {
   const chapters = [];
   rawBabs.forEach(b => {
     const subs = (b.subs || []).map(normalizeSubForExport).filter(Boolean);
-    if (subs.length) {
-      chapters.push({ title: String(b.title || 'BAB').trim(), subs });
-    }
+    if (subs.length) chapters.push({ title: String(b.title || 'BAB').trim(), subs });
   });
 
   (Array.isArray(report.extraBabs) ? report.extraBabs : []).forEach(eb => {
     const subs = (Array.isArray(eb.subs) ? eb.subs : []).map(normalizeSubForExport).filter(Boolean);
-    if (subs.length) {
-      chapters.push({ title: String(eb.title || 'BAGIAN TAMBAHAN').trim(), subs });
-    }
+    if (subs.length) chapters.push({ title: String(eb.title || 'BAGIAN TAMBAHAN').trim(), subs });
   });
 
   chapters.forEach((ch, ci) => {
@@ -5580,6 +6040,12 @@ async function prepareChaptersWithDiagrams(report) {
       if (sub.type === 'diagram' && (sub.items || []).length) {
         const svgObj = buildFlowchartSVG(sub.items, sub.layout || 'vertical', sub.diagramMeta || {});
         sub.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
+      }
+      for (const emb of (sub.embeds || [])) {
+        if (emb.kind === 'diagram' && (emb.diagramItems || []).length) {
+          const svgObj = buildFlowchartSVG(emb.diagramItems, emb.layout || 'vertical', emb.diagramMeta || {});
+          emb.png = svgObj ? await svgToPngDataUrl(svgObj) : null;
+        }
       }
     }
   }
@@ -5621,7 +6087,8 @@ window.exportReportById = async function (id, format) {
 
     const skList = (report.skFiles || []).map(f => ({ ...f, dataUrl: '' }));
     const lampList = (report.lampiranFiles || []).map(f => ({ ...f, dataUrl: '' }));
-    await ensureMediaDataUrls([...skList, ...lampList]);
+    const secImgRefs = collectSectionImageRefs(report);
+    await ensureMediaDataUrls([...skList, ...lampList, ...secImgRefs]);
 
     const chapters = await prepareChaptersWithDiagrams(report);
 
@@ -5757,18 +6224,52 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
     curY += 1.2;
   };
 
-  const renderCustomTableToPdf = (tbl) => {
+  const drawCenteredCaptionPdf = (captionText) => {
+    if (!captionText) return;
+    doc.setFontSize(11);
+    const capLines = wrapRichParagraphLines(doc, captionText, contentW, contentW, true, false, 'times');
+    capLines.forEach(ln => {
+      ensureSpace(6.0);
+      drawRichLine(doc, ln, mL, curY, contentW, false, 'center', 'times');
+      curY += 5.8;
+    });
+    curY += 1.5;
+  };
+
+  const renderVisualWithCaptionToPdf = (imgObj, caption, captionPos = 'bottom', widthRatio = 0.88, maxBoxH = null) => {
+    if (!imgObj || !imgObj.dataUrl) return;
+    const capText = String(caption || '').trim();
+    const pos = captionPos === 'top' ? 'top' : 'bottom';
+    const capNeed = capText ? 10 : 0;
+    if (maxY - curY < 58 + capNeed) newArabicPage();
+
+    if (capText && pos === 'top') drawCenteredCaptionPdf(capText);
+
+    const availH = Math.max(45, maxY - curY - (capText && pos === 'bottom' ? 12 : 4));
+    const maxH = maxBoxH ? Math.min(availH, maxBoxH) : availH;
+    const naturalScale = (contentW * widthRatio) / imgObj.width;
+    let iw = imgObj.width * naturalScale, ih = imgObj.height * naturalScale;
+    if (ih > maxH) {
+      const fit = maxH / imgObj.height;
+      ih = maxH;
+      iw = imgObj.width * fit;
+    }
+    const fmt = imgObj.fmt || (imgObj.dataUrl.includes('image/png') ? 'PNG' : 'JPEG');
+    doc.addImage(imgObj.dataUrl, fmt, mL + (contentW - iw) / 2, curY, iw, ih);
+    curY += ih + 5;
+
+    if (capText && pos === 'bottom') drawCenteredCaptionPdf(capText);
+    curY += 2;
+  };
+
+  const renderCustomTableToPdf = (tbl, overrideCaption = null, overrideCapPos = null) => {
+    if (!tbl) return;
     if (tbl.intro) writeJustifiedParagraphs(tbl.intro, 0, true);
-    if (tbl.caption) {
-      ensureSpace(12);
-      doc.setFontSize(11.5);
-      const capLines = wrapRichParagraphLines(doc, tbl.caption, contentW, contentW, true, false, 'times');
-      capLines.forEach(ln => {
-        ensureSpace(LINE_H);
-        drawRichLine(doc, ln, mL, curY, contentW, false, 'center', 'times');
-        curY += 6.0;
-      });
-      curY += 1.5;
+    const capText = String(overrideCaption !== null ? overrideCaption : (tbl.caption || '')).trim();
+    const capPos = (overrideCapPos || tbl.captionPos) === 'bottom' ? 'bottom' : 'top';
+    if (capText && capPos === 'top') {
+      ensureSpace(14);
+      drawCenteredCaptionPdf(capText);
     }
 
     const rawHeaders = tbl.headers || [];
@@ -5776,6 +6277,11 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
     const numCols = Math.max(rawHeaders.length, ...(rawRows.map(r => r.length)), 1);
     const normHeaders = Array.from({ length: numCols }, (_, i) => String(rawHeaders[i] || ''));
     const normRows = rawRows.map(r => Array.from({ length: numCols }, (_, i) => String(r[i] || '')));
+
+    const widthsMm = computeTableColumnWidthsMm(normHeaders, normRows, tbl.colModes || [], contentW, doc);
+    const colStyles = {};
+    widthsMm.forEach((w, idx) => { colStyles[idx] = { cellWidth: w }; });
+    const tableTotalW = widthsMm.reduce((a, b) => a + b, 0);
 
     const headPlain = normHeaders.map(h => stripFormatMarkers(h));
     const bodyPlain = normRows.map(r => r.map(c => stripFormatMarkers(c)));
@@ -5787,6 +6293,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
       head: [headPlain],
       body: bodyPlain,
       theme: 'grid',
+      tableWidth: tableTotalW,
       styles: {
         font: 'times',
         fontSize: 10.5,
@@ -5809,6 +6316,7 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
         halign: 'left',
         valign: 'top'
       },
+      columnStyles: colStyles,
       margin: { top: mT, left: mL, right: mR, bottom: mB + 6 },
       willDrawCell: (data) => {
         const rawText = data.section === 'head'
@@ -5828,9 +6336,8 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
         const padT = data.cell.padding('top');
         const padB = data.cell.padding('bottom');
         const cellW = Math.max(4, data.cell.width - padL - padR);
-        const fSize = 10.5;
         const lH = 4.6;
-        doc.setFontSize(fSize);
+        doc.setFontSize(10.5);
         doc.setTextColor(15);
 
         const allWrapped = [];
@@ -5859,7 +6366,23 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
       arabicCounter++;
       pageFooters[p] = String(arabicCounter);
     }
-    curY = doc.lastAutoTable.finalY + 6;
+    curY = doc.lastAutoTable.finalY + 5;
+    if (capText && capPos === 'bottom') drawCenteredCaptionPdf(capText);
+    curY += 2;
+  };
+
+  const renderEmbedsAtPdf = async (embeds, slotKey, totalItems = 0) => {
+    const matched = getEmbedsForSlot(embeds, slotKey, totalItems);
+    for (const emb of matched) {
+      if (emb.kind === 'table' && emb.tableData) {
+        renderCustomTableToPdf(emb.tableData, emb.caption, emb.captionPos || 'top');
+      } else if (emb.kind === 'diagram' && emb.png) {
+        renderVisualWithCaptionToPdf(emb.png, emb.caption, emb.captionPos || 'bottom', 0.90);
+      } else if (emb.kind === 'image' && emb.dataUrl) {
+        const dim = await getImageDimensions(emb.dataUrl);
+        renderVisualWithCaptionToPdf({ dataUrl: emb.dataUrl, width: dim.w, height: dim.h }, emb.caption, emb.captionPos || 'bottom', 0.84, 105);
+      }
+    }
   };
 
   for (const ch of chapters) {
@@ -5894,10 +6417,22 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
       curY += 0.8;
 
       if (sub.type === 'paragraphs') {
-        writeJustifiedParagraphs(sub.text, 0, true);
+        const paras = String(sub.text || '').split(/\n+/).map(p => p.trim()).filter(Boolean);
+        await renderEmbedsAtPdf(sub.embeds, 'before', paras.length);
+        for (let pi = 0; pi < paras.length; pi++) {
+          writeJustifiedParagraphs(paras[pi], 0, true);
+          await renderEmbedsAtPdf(sub.embeds, `after_${pi + 1}`, paras.length);
+        }
+        await renderEmbedsAtPdf(sub.embeds, 'after', paras.length);
       } else if (sub.type === 'list') {
+        const items = sub.items || [];
         if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
-        sub.items.forEach((it, idx) => writeJustifiedListItem(`${idx + 1}.`, it, mL + 3, mL + 10));
+        await renderEmbedsAtPdf(sub.embeds, 'before', items.length);
+        for (let idx = 0; idx < items.length; idx++) {
+          writeJustifiedListItem(`${idx + 1}.`, items[idx], mL + 3, mL + 10);
+          await renderEmbedsAtPdf(sub.embeds, `after_${idx + 1}`, items.length);
+        }
+        await renderEmbedsAtPdf(sub.embeds, 'after', items.length);
         curY += 2;
       } else if (sub.type === 'waktu') {
         doc.setFontSize(12);
@@ -5921,20 +6456,28 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
           });
           curY += 2.5;
         });
-      } else if (sub.type === 'table' && sub.tableData) {
-        renderCustomTableToPdf(sub.tableData);
-      } else if (sub.type === 'diagram' && sub.png) {
+      } else if (sub.type === 'table') {
+        await renderEmbedsAtPdf(sub.embeds, 'before', 0);
+        if (sub.tableData) renderCustomTableToPdf(sub.tableData);
+        await renderEmbedsAtPdf(sub.embeds, 'after', 0);
+      } else if (sub.type === 'diagram') {
+        await renderEmbedsAtPdf(sub.embeds, 'before', 0);
         if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
-        if (maxY - curY < 58) newArabicPage();
-        const availH = Math.max(55, maxY - curY - 4);
-        const naturalScale = (contentW * 0.90) / sub.png.width;
-        let iw = sub.png.width * naturalScale, ih = sub.png.height * naturalScale;
-        if (ih > availH) { const fit = availH / sub.png.height; ih = availH; iw = sub.png.width * fit; }
-        doc.addImage(sub.png.dataUrl, 'PNG', mL + (contentW - iw) / 2, curY, iw, ih);
-        curY += ih + 6;
+        if (sub.png) {
+          renderVisualWithCaptionToPdf(
+            sub.png,
+            sub.diagramMeta && sub.diagramMeta.caption,
+            (sub.diagramMeta && sub.diagramMeta.captionPos) || 'bottom',
+            0.90
+          );
+        }
+        await renderEmbedsAtPdf(sub.embeds, 'after', 0);
       } else if (sub.type === 'blocks') {
+        const blocks = sub.blocks || [];
         if (sub.intro) writeJustifiedParagraphs(sub.intro, 0, true);
-        sub.blocks.forEach((blk, bi) => {
+        await renderEmbedsAtPdf(sub.embeds, 'before', blocks.length);
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const blk = blocks[bi];
           ensureSpace(14);
           if (blk.judul) {
             doc.setFontSize(12);
@@ -5947,7 +6490,9 @@ async function appendReportToPdfDoc(doc, report, skList, lampList, prebuiltChapt
           }
           (blk.subItems || []).forEach(st => writeJustifiedListItem('•', st, mL + 8, mL + 13));
           curY += 2;
-        });
+          await renderEmbedsAtPdf(sub.embeds, `after_${bi + 1}`, blocks.length);
+        }
+        await renderEmbedsAtPdf(sub.embeds, 'after', blocks.length);
       }
       curY += 2.5;
     }
@@ -6124,6 +6669,101 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
   const thinBorder = { style: BorderStyle.SINGLE, size: 4, color: '333333' };
   const cellBorders = { top: thinBorder, bottom: thinBorder, left: thinBorder, right: thinBorder };
 
+  const pushDocxTable = (tbl, overrideCaption = null, overrideCapPos = null) => {
+    if (!tbl) return;
+    if (tbl.intro) {
+      String(tbl.intro).split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
+    }
+    const capText = String(overrideCaption !== null ? overrideCaption : (tbl.caption || '')).trim();
+    const capPos = (overrideCapPos || tbl.captionPos) === 'bottom' ? 'bottom' : 'top';
+    if (capText && capPos === 'top') {
+      bodyChildren.push(pText(capText, { align: AlignmentType.CENTER, bold: true, size: 22, after: 80, keepNext: true }));
+    }
+
+    const rawH = tbl.headers || [];
+    const rawR = tbl.rows || [];
+    const numCols = Math.max(rawH.length, ...(rawR.map(r => r.length)), 1);
+    const widthsMm = computeTableColumnWidthsMm(rawH, rawR, tbl.colModes || [], 159.2, null);
+    const dxaPerMm = 9026 / 159.2;
+    const colDxa = widthsMm.map(w => Math.max(480, Math.round(w * dxaPerMm)));
+    const tableTotalDxa = Math.min(9026, colDxa.reduce((a, b) => a + b, 0));
+
+    const headerRow = new TableRow({
+      tableHeader: true,
+      children: Array.from({ length: numCols }, (_, hi) => new TableCell({
+        width: { size: colDxa[hi], type: WidthType.DXA },
+        verticalAlign: VerticalAlign.CENTER,
+        borders: cellBorders,
+        shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
+        margins: { top: 80, bottom: 80, left: 100, right: 100 },
+        children: String(rawH[hi] || '').split(/\r?\n/).map(ln => new Paragraph({
+          alignment: AlignmentType.CENTER,
+          spacing: { before: 0, after: 0, line: 276 },
+          children: buildDocxTextRuns(ln, { bold: true, size: 21 })
+        }))
+      }))
+    });
+
+    const dataRows = rawR.map(r => new TableRow({
+      children: Array.from({ length: numCols }, (_, ci2) => new TableCell({
+        width: { size: colDxa[ci2], type: WidthType.DXA },
+        verticalAlign: VerticalAlign.TOP,
+        borders: cellBorders,
+        margins: { top: 80, bottom: 80, left: 100, right: 100 },
+        children: String(r[ci2] || '').split(/\r?\n/).map(ln => new Paragraph({
+          alignment: AlignmentType.LEFT,
+          spacing: { before: 0, after: 40, line: 276 },
+          children: buildDocxTextRuns(ln, { size: 21 })
+        }))
+      }))
+    }));
+
+    bodyChildren.push(new Table({
+      width: { size: tableTotalDxa, type: WidthType.DXA },
+      columnWidths: colDxa,
+      rows: [headerRow, ...dataRows]
+    }));
+
+    if (capText && capPos === 'bottom') {
+      bodyChildren.push(pText(capText, { align: AlignmentType.CENTER, bold: true, size: 22, after: 120 }));
+    } else {
+      bodyChildren.push(new Paragraph({ spacing: { after: 140 }, children: [] }));
+    }
+  };
+
+  const pushDocxVisual = (dataUrl, origW, origH, caption, captionPos = 'bottom', maxW = 520, maxH = 400) => {
+    if (!dataUrl) return;
+    const capText = String(caption || '').trim();
+    const pos = captionPos === 'top' ? 'top' : 'bottom';
+    if (capText && pos === 'top') {
+      bodyChildren.push(pText(capText, { align: AlignmentType.CENTER, bold: true, size: 22, after: 80, keepNext: true }));
+    }
+    const s = Math.min(maxW / origW, maxH / origH);
+    bodyChildren.push(new Paragraph({
+      alignment: AlignmentType.CENTER,
+      keepNext: !!(capText && pos === 'bottom'),
+      spacing: { before: 80, after: capText && pos === 'bottom' ? 60 : 160 },
+      children: [new ImageRun({ data: dataUrlToUint8Array(dataUrl), transformation: { width: Math.round(origW * s), height: Math.round(origH * s) } })]
+    }));
+    if (capText && pos === 'bottom') {
+      bodyChildren.push(pText(capText, { align: AlignmentType.CENTER, bold: true, size: 22, after: 160 }));
+    }
+  };
+
+  const pushDocxEmbedsAt = async (embeds, slotKey, totalItems = 0) => {
+    const matched = getEmbedsForSlot(embeds, slotKey, totalItems);
+    for (const emb of matched) {
+      if (emb.kind === 'table' && emb.tableData) {
+        pushDocxTable(emb.tableData, emb.caption, emb.captionPos || 'top');
+      } else if (emb.kind === 'diagram' && emb.png) {
+        pushDocxVisual(emb.png.dataUrl, emb.png.width, emb.png.height, emb.caption, emb.captionPos || 'bottom', 520, 410);
+      } else if (emb.kind === 'image' && emb.dataUrl) {
+        const dim = await getImageDimensions(emb.dataUrl);
+        pushDocxVisual(emb.dataUrl, dim.w, dim.h, emb.caption, emb.captionPos || 'bottom', 500, 340);
+      }
+    }
+  };
+
   for (let ci = 0; ci < chapters.length; ci++) {
     const ch = chapters[ci];
     if (ci > 0) bodyChildren.push(new Paragraph({ children: [new PageBreak()] }));
@@ -6133,10 +6773,22 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
     for (const sub of ch.subs) {
       bodyChildren.push(pText(`${sub.letter}. ${sub.title}`, { align: AlignmentType.LEFT, bold: true, size: 24, after: 100, keepNext: true }));
       if (sub.type === 'paragraphs') {
-        String(sub.text || '').split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
+        const paras = String(sub.text || '').split(/\n+/).map(x => x.trim()).filter(Boolean);
+        await pushDocxEmbedsAt(sub.embeds, 'before', paras.length);
+        for (let pi = 0; pi < paras.length; pi++) {
+          bodyChildren.push(pText(paras[pi], { indent: { firstLine: 567 } }));
+          await pushDocxEmbedsAt(sub.embeds, `after_${pi + 1}`, paras.length);
+        }
+        await pushDocxEmbedsAt(sub.embeds, 'after', paras.length);
       } else if (sub.type === 'list') {
+        const items = sub.items || [];
         if (sub.intro) bodyChildren.push(pText(sub.intro, { indent: { firstLine: 567 } }));
-        sub.items.forEach((it, idx) => bodyChildren.push(pText(`${idx + 1}. ${it}`, { indent: { left: 420, hanging: 240 } })));
+        await pushDocxEmbedsAt(sub.embeds, 'before', items.length);
+        for (let idx = 0; idx < items.length; idx++) {
+          bodyChildren.push(pText(`${idx + 1}. ${items[idx]}`, { indent: { left: 420, hanging: 240 } }));
+          await pushDocxEmbedsAt(sub.embeds, `after_${idx + 1}`, items.length);
+        }
+        await pushDocxEmbedsAt(sub.embeds, 'after', items.length);
       } else if (sub.type === 'waktu') {
         sub.items.forEach((w, idx) => {
           if (w.subKegiatan) bodyChildren.push(pText(`${idx + 1}. ${w.subKegiatan}`, { bold: true, align: AlignmentType.JUSTIFIED, after: 40, keepNext: true }));
@@ -6146,70 +6798,38 @@ async function generateReportDOCX(report, skList, lampList, prebuiltChapters = n
           bodyChildren.push(pText(`Hari/Tanggal\t: ${tglText}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 20 }));
           bodyChildren.push(pText(`Lokasi\t\t: ${w.tempat}`, { align: AlignmentType.LEFT, indent: { left: 360 }, after: 120 }));
         });
-      } else if (sub.type === 'table' && sub.tableData) {
-        const tbl = sub.tableData;
-        if (tbl.intro) {
-          String(tbl.intro).split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
-        }
-        if (tbl.caption) {
-          bodyChildren.push(pText(tbl.caption, { align: AlignmentType.CENTER, bold: true, size: 23, after: 80, keepNext: true }));
-        }
-        const rawH = tbl.headers || [];
-        const rawR = tbl.rows || [];
-        const numCols = Math.max(rawH.length, ...(rawR.map(r => r.length)), 1);
-        const colW = Math.floor(9026 / numCols);
-
-        const headerRow = new TableRow({
-          tableHeader: true,
-          children: Array.from({ length: numCols }, (_, hi) => new TableCell({
-            width: { size: colW, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.CENTER,
-            borders: cellBorders,
-            shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
-            margins: { top: 80, bottom: 80, left: 100, right: 100 },
-            children: String(rawH[hi] || '').split(/\r?\n/).map(ln => new Paragraph({
-              alignment: AlignmentType.CENTER,
-              spacing: { before: 0, after: 0, line: 276 },
-              children: buildDocxTextRuns(ln, { bold: true, size: 21 })
-            }))
-          }))
-        });
-
-        const dataRows = rawR.map(r => new TableRow({
-          children: Array.from({ length: numCols }, (_, ci2) => new TableCell({
-            width: { size: colW, type: WidthType.DXA },
-            verticalAlign: VerticalAlign.TOP,
-            borders: cellBorders,
-            margins: { top: 80, bottom: 80, left: 100, right: 100 },
-            children: String(r[ci2] || '').split(/\r?\n/).map(ln => new Paragraph({
-              alignment: AlignmentType.LEFT,
-              spacing: { before: 0, after: 40, line: 276 },
-              children: buildDocxTextRuns(ln, { size: 21 })
-            }))
-          }))
-        }));
-
-        bodyChildren.push(new Table({
-          width: { size: 9026, type: WidthType.DXA },
-          rows: [headerRow, ...dataRows]
-        }));
-        bodyChildren.push(new Paragraph({ spacing: { after: 140 }, children: [] }));
-      } else if (sub.type === 'diagram' && sub.png) {
+      } else if (sub.type === 'table') {
+        await pushDocxEmbedsAt(sub.embeds, 'before', 0);
+        if (sub.tableData) pushDocxTable(sub.tableData);
+        await pushDocxEmbedsAt(sub.embeds, 'after', 0);
+      } else if (sub.type === 'diagram') {
+        await pushDocxEmbedsAt(sub.embeds, 'before', 0);
         if (sub.intro) {
           String(sub.intro).split(/\n+/).map(x => x.trim()).filter(Boolean).forEach(para => bodyChildren.push(pText(para, { indent: { firstLine: 567 } })));
         }
-        const s = Math.min(520 / sub.png.width, 410 / sub.png.height);
-        bodyChildren.push(new Paragraph({
-          alignment: AlignmentType.CENTER,
-          spacing: { before: 80, after: 160 },
-          children: [new ImageRun({ data: dataUrlToUint8Array(sub.png.dataUrl), transformation: { width: Math.round(sub.png.width * s), height: Math.round(sub.png.height * s) } })]
-        }));
+        if (sub.png) {
+          pushDocxVisual(
+            sub.png.dataUrl,
+            sub.png.width,
+            sub.png.height,
+            sub.diagramMeta && sub.diagramMeta.caption,
+            (sub.diagramMeta && sub.diagramMeta.captionPos) || 'bottom',
+            520,
+            410
+          );
+        }
+        await pushDocxEmbedsAt(sub.embeds, 'after', 0);
       } else if (sub.type === 'blocks') {
+        const blocks = sub.blocks || [];
         if (sub.intro) bodyChildren.push(pText(sub.intro, { indent: { firstLine: 567 } }));
-        sub.blocks.forEach((blk, bi) => {
+        await pushDocxEmbedsAt(sub.embeds, 'before', blocks.length);
+        for (let bi = 0; bi < blocks.length; bi++) {
+          const blk = blocks[bi];
           if (blk.judul) bodyChildren.push(pText(`${bi + 1}. ${blk.judul}`, { bold: true, align: AlignmentType.JUSTIFIED, after: 40, keepNext: true }));
           (blk.subItems || []).forEach(st => bodyChildren.push(pText(`• ${st}`, { indent: { left: 540, hanging: 240 } })));
-        });
+          await pushDocxEmbedsAt(sub.embeds, `after_${bi + 1}`, blocks.length);
+        }
+        await pushDocxEmbedsAt(sub.embeds, 'after', blocks.length);
       }
     }
   }
@@ -6255,6 +6875,55 @@ async function generateReportExcel(report, prebuiltChapters = null) {
     r.eachCell(c => { c.border = thin; });
   };
 
+  const addExcelTableBlock = (label, tbl, overrideCap = null, overrideCapPos = null) => {
+    if (!tbl) return;
+    const cap = String(overrideCap !== null ? overrideCap : (tbl.caption || '')).trim();
+    const pos = (overrideCapPos || tbl.captionPos) === 'bottom' ? 'bottom' : 'top';
+    const topTxt = [tbl.intro, pos === 'top' ? cap : ''].filter(Boolean).join('\n');
+    if (label || topTxt) addRow(label || 'Tabel', topTxt || '(Tabel)');
+
+    const headers = tbl.headers || [];
+    const rows = tbl.rows || [];
+    const hRow = ws.addRow(headers.map(h => toExcelRichText(h, true, false)));
+    hRow.height = 24;
+    hRow.eachCell((c, colNum) => {
+      if (typeof c.value === 'string') c.font = { bold: true };
+      c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+      c.border = thin;
+      if (colNum > 2) {
+        const mode = (tbl.colModes && tbl.colModes[colNum - 1]) || 'standar';
+        if (mode === 'fit') {
+          const maxLen = Math.max(stripFormatMarkers(headers[colNum - 1] || '').length, ...rows.map(r => stripFormatMarkers(r[colNum - 1] || '').length));
+          ws.getColumn(colNum).width = Math.max(ws.getColumn(colNum).width || 12, Math.min(48, maxLen + 5));
+        } else {
+          ws.getColumn(colNum).width = Math.max(ws.getColumn(colNum).width || 24, 24);
+        }
+      }
+    });
+    rows.forEach(rArr => {
+      const dRow = ws.addRow(rArr.map(cv => toExcelRichText(cv, false, false)));
+      dRow.eachCell(c => {
+        c.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
+        c.border = thin;
+      });
+    });
+    if (cap && pos === 'bottom') addRow('', cap, true);
+  };
+
+  const addExcelEmbeds = (embeds) => {
+    (embeds || []).forEach(emb => {
+      if (emb.kind === 'table' && emb.tableData) {
+        addExcelTableBlock('Sisipan Tabel', emb.tableData, emb.caption, emb.captionPos || 'top');
+      } else if (emb.kind === 'diagram') {
+        const body = (emb.diagramItems || []).map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n');
+        addRow('Sisipan Diagram', [emb.caption, body].filter(Boolean).join('\n'));
+      } else if (emb.kind === 'image') {
+        addRow('Sisipan Gambar', [emb.caption, emb.name].filter(Boolean).join(' — ') || '(Gambar)');
+      }
+    });
+  };
+
   addRow('Judul Laporan', report.judulLaporan || '-', true);
   if (report.unitKerja && normKey(report.unitKerja) !== 'administrator pusat') addRow('Unit Kerja (Internal)', report.unitKerja);
   addRow('Kelompok SK', `${report.judulSk || '-'} (No. SK: ${report.nomorSk || '-'}, Tgl: ${formatTanggalIndo(report.tanggalSk, false) || '-'})`);
@@ -6265,37 +6934,23 @@ async function generateReportExcel(report, prebuiltChapters = null) {
     ch.subs.forEach(sub => {
       const label = `${sub.letter}. ${sub.title}`;
       if (sub.type === 'paragraphs') {
-        addRow(label, sub.text);
+        addRow(label, sub.text || '-');
       } else if (sub.type === 'list') {
-        const body = (sub.intro ? sub.intro + '\n' : '') + sub.items.map((x, i) => `${i + 1}. ${x}`).join('\n');
-        addRow(label, body);
+        const body = (sub.intro ? sub.intro + '\n' : '') + (sub.items || []).map((x, i) => `${i + 1}. ${x}`).join('\n');
+        addRow(label, body || '-');
       } else if (sub.type === 'waktu') {
         addRow(label, sub.items.map((w, i) => `${i + 1}. ${w.subKegiatan ? w.subKegiatan + ' | ' : ''}${formatTanggalIndo(w.tanggalMulai)}${w.tanggalSelesai && w.tanggalSelesai !== w.tanggalMulai ? ' s.d. ' + formatTanggalIndo(w.tanggalSelesai) : ''} | ${w.tempat}`).join('\n'));
       } else if (sub.type === 'diagram') {
-        const body = (sub.intro ? sub.intro + '\n' : '') + sub.items.map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n');
-        addRow(label, body);
+        const cap = sub.diagramMeta && sub.diagramMeta.caption ? sub.diagramMeta.caption : '';
+        const body = [sub.intro, cap, (sub.items || []).map((d, i) => `${i + 1}. ${d.judul}${d.deskripsi ? ' — ' + d.deskripsi : ''}`).join('\n')].filter(Boolean).join('\n');
+        addRow(label, body || '-');
       } else if (sub.type === 'blocks') {
-        const body = (sub.intro ? sub.intro + '\n' : '') + sub.blocks.map((b, i) => `${i + 1}. ${b.judul}${b.subItems && b.subItems.length ? '\n   - ' + b.subItems.join('\n   - ') : ''}`).join('\n');
-        addRow(label, body);
+        const body = (sub.intro ? sub.intro + '\n' : '') + (sub.blocks || []).map((b, i) => `${i + 1}. ${b.judul}${b.subItems && b.subItems.length ? '\n   - ' + b.subItems.join('\n   - ') : ''}`).join('\n');
+        addRow(label, body || '-');
       } else if (sub.type === 'table' && sub.tableData) {
-        const tbl = sub.tableData;
-        addRow(label, [tbl.intro, tbl.caption].filter(Boolean).join('\n') || '(Tabel)');
-        const hRow = ws.addRow((tbl.headers || []).map(h => toExcelRichText(h, true, false)));
-        hRow.height = 24;
-        hRow.eachCell(c => {
-          if (typeof c.value === 'string') c.font = { bold: true };
-          c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-          c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-          c.border = thin;
-        });
-        (tbl.rows || []).forEach(rArr => {
-          const dRow = ws.addRow(rArr.map(cv => toExcelRichText(cv, false, false)));
-          dRow.eachCell(c => {
-            c.alignment = { horizontal: 'left', vertical: 'top', wrapText: true };
-            c.border = thin;
-          });
-        });
+        addExcelTableBlock(label, sub.tableData);
       }
+      addExcelEmbeds(sub.embeds);
     });
   });
 
@@ -7013,8 +7668,8 @@ async function handleBulkPrintLaporanPdf() {
     const allMediaRefs = [];
     const prepared = orderedFull.map(rep => {
       const skList = (rep.skFiles || []).map(f => ({ ...f, dataUrl: '' }));
-      const lampList = (rep.lampiranFiles || []).map(f => ({ ...f, dataUrl: '' }));
-      allMediaRefs.push(...skList, ...lampList);
+    const lampList = (rep.lampiranFiles || []).map(f => ({ ...f, dataUrl: '' }));
+    allMediaRefs.push(...skList, ...lampList, ...collectSectionImageRefs(rep));
       return { rep, skList, lampList };
     });
     await ensureMediaDataUrls(allMediaRefs);
