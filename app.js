@@ -1328,13 +1328,20 @@ function renderGroupCards() {
       bEdit.textContent = 'Edit';
       bEdit.onclick = () => window.editGroupById(g.id);
 
+      const bSync = document.createElement('button');
+      bSync.type = 'button';
+      bSync.className = 'btn btn-outline btn-xs';
+      bSync.textContent = '🔄 Sinkron Data SK';
+      bSync.title = 'Sinkronkan Judul SK, Nomor SK & Tanggal SK kelompok ini ke seluruh kegiatan di dalamnya';
+      bSync.onclick = () => window.syncGroupSkById(g.id);
+
       const bDel = document.createElement('button');
       bDel.type = 'button';
       bDel.className = 'btn btn-del btn-xs';
       bDel.textContent = 'Hapus';
       bDel.onclick = () => window.deleteGroupById(g.id);
 
-      act.append(bOpen, bEdit, bDel);
+      act.append(bOpen, bEdit, bSync, bDel);
     } else {
       const bPrintOnly = document.createElement('button');
       bPrintOnly.type = 'button';
@@ -1774,7 +1781,41 @@ window.deleteOrphanGroupReports = async function (groupKey) {
     setLoading(false);
   }
 };
+window.syncGroupSkById = async function (groupId) {
+  if (!groupId) return;
+  const grp = (STATE.groupsCache || []).find(g => g.id === groupId);
+  const judulSk = grp ? (grp.judulSk || '-') : '-';
+  const nomorSk = grp ? (grp.nomorSk || '-') : '-';
+  const tglSk = grp && grp.tanggalSk ? formatTanggalIndo(grp.tanggalSk, false) : '-';
 
+  const confirmMsg =
+    `Sinkronkan Data SK kelompok ini ke seluruh kegiatan di dalamnya?\n\n` +
+    `• Judul SK : ${judulSk}\n` +
+    `• Nomor SK : ${nomorSk}\n` +
+    `• Tanggal SK : ${tglSk}\n\n` +
+    `Judul SK, Nomor SK & Tanggal SK pada seluruh kegiatan dan Daftar Bayar dalam kelompok ini akan otomatis diperbarui.`;
+  if (!confirm(confirmMsg)) return;
+
+  setLoading(true, 'Menyinkronkan data SK ke seluruh kegiatan dalam kelompok...');
+  try {
+    const res = await apiCall('syncGroupSkData', { id: groupId });
+    if (STATE.activeGroup && STATE.activeGroup.id === groupId) {
+      STATE.activeGroup.nomorSk = res.nomorSk;
+      STATE.activeGroup.judulSk = res.judulSk;
+      STATE.activeGroup.tanggalSk = res.tanggalSk;
+      const inpNo = document.getElementById('rep-nomor-sk');
+      const inpTgl = document.getElementById('rep-tanggal-sk');
+      const inpJdl = document.getElementById('rep-judul-sk');
+      if (inpNo) inpNo.value = res.nomorSk || '';
+      if (inpTgl) inpTgl.value = normalizeIsoDate(res.tanggalSk);
+      if (inpJdl) inpJdl.value = res.judulSk || '';
+    }
+    showToast(res.message || 'Data SK berhasil disinkronkan.', 'success');
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (e) {} finally {
+    setLoading(false);
+  }
+};
 window.selectGroupById = async function (id, replaceRoute = false) {
   setLoading(true, 'Membuka ruang kerja kelompok...');
   try {
@@ -5752,6 +5793,14 @@ function renderDaftarLaporanGroups() {
     bEdit.textContent = '✏️ Edit Kelompok';
     bEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
     act.appendChild(bEdit);
+
+    const bSyncSk = document.createElement('button');
+    bSyncSk.type = 'button';
+    bSyncSk.className = 'btn btn-outline btn-xs';
+    bSyncSk.textContent = '🔄 Sinkron Data SK';
+    bSyncSk.title = 'Sinkronkan Judul SK & Nomor SK kelompok ke seluruh kegiatan & Daftar Bayar';
+    bSyncSk.onclick = () => window.syncGroupSkById(g.groupId);
+    act.appendChild(bSyncSk);
   }
      if (g.canManageGroupLock && g.groupId) {
     const bLockGrp = document.createElement('button');
@@ -5861,6 +5910,17 @@ if (btnDetailLock) {
     } else {
       btnDetailEdit.classList.add('hidden');
       btnDetailEdit.onclick = null;
+    }
+  }
+
+  const btnDetailSyncSk = document.getElementById('btn-detail-sync-sk');
+  if (btnDetailSyncSk) {
+    if (canModifyGroupObj(g)) {
+      btnDetailSyncSk.classList.remove('hidden');
+      btnDetailSyncSk.onclick = () => window.syncGroupSkById(g.groupId);
+    } else {
+      btnDetailSyncSk.classList.add('hidden');
+      btnDetailSyncSk.onclick = null;
     }
   }
 
@@ -8383,9 +8443,10 @@ async function printSingleDaftarBayarEntry(report, db, format) {
   const safeBase = (report.judulLaporan || 'Kegiatan').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 35);
   const safeDb = (db.nama || 'DB').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 20);
   const meta = {
-    judulTim: db.judulOverride || report.judulSk || report.judulLaporan || '',
-    nomorSk: report.nomorSk || '-',
-    tanggalSk: formatTanggalIndo(report.tanggalSk, false) || '-',
+  judulTim: db.judulOverride || report.judulSk || report.judulLaporan || '',
+  nomorSk: report.nomorSk || '-',
+  tanggalSk: formatTanggalIndo(report.tanggalSk, false) || '-',
+  namaKegiatan: stripFormatMarkers(report.judulLaporan || ''),
     namaPpk: report.namaPpk || '(Nama PPK)',
     nipPpk: report.nipPpk || '-',
     namaBendahara: report.namaBendahara || '(Nama Bendahara)',
@@ -8435,9 +8496,10 @@ window.exportPayrollGroupDirect = async function (groupId, nomorSk, judulSk, for
     const refRep = reports.find(r => r.namaPpk || r.namaBendahara || r.tanggalSk) || reports[0];
     const rawTgl = (grpObj && grpObj.tanggalSk) || refRep.tanggalSk || '';
     const meta = {
-      judulTim: judulSk || (grpObj && grpObj.judulSk) || nomorSk || 'KELOMPOK KEGIATAN',
-      nomorSk: nomorSk || (grpObj && grpObj.nomorSk) || '-',
-      tanggalSk: formatTanggalIndo(rawTgl, false) || '-',
+    judulTim: judulSk || (grpObj && grpObj.judulSk) || nomorSk || 'KELOMPOK KEGIATAN',
+    nomorSk: nomorSk || (grpObj && grpObj.nomorSk) || '-',
+    tanggalSk: formatTanggalIndo(rawTgl, false) || '-',
+    namaKegiatan: reports.length === 1 ? stripFormatMarkers(reports[0].judulLaporan || '') : '',
       namaPpk: (grpObj && grpObj.namaPpk) || refRep.namaPpk || '(Nama PPK)',
       nipPpk: (grpObj && grpObj.nipPpk) || refRep.nipPpk || '-',
       namaBendahara: (grpObj && grpObj.namaBendahara) || refRep.namaBendahara || '(Nama Bendahara)',
@@ -8505,38 +8567,43 @@ function appendPayrollToDoc(doc, meta, rows, isFirstReport = true) {
   };
 
   const cleanTim = String(meta.judulTim || '').replace(/\s+/g, ' ').trim().toUpperCase();
-  const titleText = `DAFTAR PEMBAYARAN HONORARIUM ${cleanTim}`;
-  const skText = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
+const titleText = `DAFTAR PEMBAYARAN HONORARIUM ${cleanTim}`;
+const skText = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
+const cleanKeg = stripFormatMarkers(meta.namaKegiatan || '').replace(/\s+/g, ' ').trim();
+const kegText = cleanKeg ? `Untuk Kegiatan ${cleanKeg}` : '';
 
-  const renderOnTarget = (targetDoc, addPageFirst, splitAtRowIdx, compact) => {
-    if (addPageFirst) targetDoc.addPage();
-    targetDoc.setFont('helvetica', 'normal');
-    targetDoc.setFontSize(compact ? 9.5 : 10);
-    const yAfterTitle = drawJustifiedBlock(targetDoc, titleText, mL, compact ? 12 : 14, tableW, compact ? 4.4 : 4.8);
+const renderOnTarget = (targetDoc, addPageFirst, splitAtRowIdx, compact) => {
+  if (addPageFirst) targetDoc.addPage();
+  targetDoc.setFont('helvetica', 'normal');
+  targetDoc.setFontSize(compact ? 9.5 : 10);
+  const yAfterTitle = drawJustifiedBlock(targetDoc, titleText, mL, compact ? 12 : 14, tableW, compact ? 4.4 : 4.8);
 
-    targetDoc.setFont('helvetica', 'normal');
-    targetDoc.setFontSize(compact ? 8.8 : 9.2);
-    const yAfterSk = drawJustifiedBlock(targetDoc, skText, mL, yAfterTitle + 0.8, tableW, compact ? 4.0 : 4.4);
+  targetDoc.setFont('helvetica', 'normal');
+  targetDoc.setFontSize(compact ? 8.8 : 9.2);
+  let yAfterHeader = drawJustifiedBlock(targetDoc, skText, mL, yAfterTitle + 0.8, tableW, compact ? 4.0 : 4.4);
+  if (kegText) {
+    yAfterHeader = drawJustifiedBlock(targetDoc, kegText, mL, yAfterHeader + 0.6, tableW, compact ? 4.0 : 4.4);
+  }
 
-    const tblOpts = {
-      showHead: 'everyPage',
-      head: headDef,
-      theme: 'grid',
-      styles: { font: 'helvetica', fontSize: compact ? 8.0 : 8.4, cellPadding: compact ? 1.6 : 2.1, textColor: 20, lineColor: 60, lineWidth: 0.22, valign: 'middle' },
-      headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold', halign: 'center' },
-      columnStyles: colStyles,
-      margin: { top: 13, left: mL, right: mR, bottom: 10 }
-    };
-
-    if (splitAtRowIdx === null) {
-      targetDoc.autoTable({ ...tblOpts, startY: yAfterSk + 2, body: fullBody });
-    } else {
-      targetDoc.autoTable({ ...tblOpts, startY: yAfterSk + 2, body: fullBody.slice(0, splitAtRowIdx) });
-      targetDoc.addPage();
-      targetDoc.autoTable({ ...tblOpts, startY: 15, body: fullBody.slice(splitAtRowIdx) });
-    }
-    return { finalY: targetDoc.lastAutoTable.finalY, pages: targetDoc.internal.getNumberOfPages() };
+  const tblOpts = {
+    showHead: 'everyPage',
+    head: headDef,
+    theme: 'grid',
+    styles: { font: 'helvetica', fontSize: compact ? 8.0 : 8.4, cellPadding: compact ? 1.6 : 2.1, textColor: 20, lineColor: 60, lineWidth: 0.22, valign: 'middle' },
+    headStyles: { fillColor: [255, 255, 255], textColor: 15, fontStyle: 'bold', halign: 'center' },
+    columnStyles: colStyles,
+    margin: { top: 13, left: mL, right: mR, bottom: 10 }
   };
+
+  if (splitAtRowIdx === null) {
+    targetDoc.autoTable({ ...tblOpts, startY: yAfterHeader + 2, body: fullBody });
+  } else {
+    targetDoc.autoTable({ ...tblOpts, startY: yAfterHeader + 2, body: fullBody.slice(0, splitAtRowIdx) });
+    targetDoc.addPage();
+    targetDoc.autoTable({ ...tblOpts, startY: 15, body: fullBody.slice(splitAtRowIdx) });
+  }
+  return { finalY: targetDoc.lastAutoTable.finalY, pages: targetDoc.internal.getNumberOfPages() };
+};
 
   // Simulasi ukuran pada scratch doc untuk menentukan split & compact paling pas
   const simulate = (splitIdx, compact) => {
@@ -8597,46 +8664,58 @@ function generatePayrollPDF(meta, rows) {
   doc.save(`${meta.filePrefix}.pdf`);
 }
 async function generatePayrollExcel(meta, rows) {
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('DB', {
-    pageSetup: {
-      paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1,
-      fitToHeight: rows.length <= 13 ? 1 : 0, printTitlesRow: '1:4',
-      margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.45, header: 0.2, footer: 0.2 }
-    }
-  });
-  const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
-  ws.columns = [
-    { width: 5 }, { width: 30 }, { width: 20 }, { width: 18 }, { width: 14 },
-    { width: 15 }, { width: 16 }, { width: 14 }, { width: 16 }, { width: 13 }, { width: 13 }
-  ];
+const cleanKeg = stripFormatMarkers(meta.namaKegiatan || '').replace(/\s+/g, ' ').trim();
+const kegText = cleanKeg ? `Untuk Kegiatan ${cleanKeg}` : '';
+const headerRowNum = kegText ? 5 : 4;
 
-  // JUDUL & KETERANGAN SK: TIDAK BOLD SEMUA
-  ws.mergeCells('A1:K1');
-  ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM TIM ${String(meta.judulTim || '').trim().toUpperCase()}`;
-  ws.getCell('A1').font = { bold: false, size: 10.5 };
-  ws.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  ws.getRow(1).height = 28;
-
-  ws.mergeCells('A2:K2');
-  ws.getCell('A2').value = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
-  ws.getCell('A2').font = { bold: false, size: 9.5 };
-  ws.getCell('A2').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
-  ws.getRow(2).height = 18;
-
-  ws.mergeCells('J4:K4');
-  const headers = ['No', 'Nama', 'Jabatan', 'Pangkat/Golongan', 'Satuan', 'Jumlah Kegiatan', 'Jumlah Kotor', 'Pajak', 'Jumlah Bersih', 'Tanda Tangan'];
-  headers.forEach((h, i) => { ws.getCell(4, i + 1).value = h; });
-  ws.getRow(4).height = 28;
-  for (let c = 1; c <= 11; c++) {
-    const cell = ws.getCell(4, c);
-    cell.font = { bold: true, size: 9.5 };
-    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
-    cell.border = thin;
+const wb = new ExcelJS.Workbook();
+const ws = wb.addWorksheet('DB', {
+  pageSetup: {
+    paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1,
+    fitToHeight: rows.length <= 13 ? 1 : 0, printTitlesRow: `1:${headerRowNum}`,
+    margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.45, header: 0.2, footer: 0.2 }
   }
+});
+const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+ws.columns = [
+  { width: 5 }, { width: 30 }, { width: 20 }, { width: 18 }, { width: 14 },
+  { width: 15 }, { width: 16 }, { width: 14 }, { width: 16 }, { width: 13 }, { width: 13 }
+];
 
-  const startRow = 5;
+// JUDUL, KETERANGAN SK & NAMA KEGIATAN: TIDAK BOLD SEMUA
+ws.mergeCells('A1:K1');
+ws.getCell('A1').value = `DAFTAR PEMBAYARAN HONORARIUM ${String(meta.judulTim || '').trim().toUpperCase()}`;
+ws.getCell('A1').font = { bold: false, size: 10.5 };
+ws.getCell('A1').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+ws.getRow(1).height = 28;
+
+ws.mergeCells('A2:K2');
+ws.getCell('A2').value = `Sesuai dengan SK Rektor Nomor ${meta.nomorSk} tanggal ${meta.tanggalSk}`;
+ws.getCell('A2').font = { bold: false, size: 9.5 };
+ws.getCell('A2').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+ws.getRow(2).height = 18;
+
+if (kegText) {
+  ws.mergeCells('A3:K3');
+  ws.getCell('A3').value = kegText;
+  ws.getCell('A3').font = { bold: false, size: 9.5 };
+  ws.getCell('A3').alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  ws.getRow(3).height = 20;
+}
+
+ws.mergeCells(`J${headerRowNum}:K${headerRowNum}`);
+const headers = ['No', 'Nama', 'Jabatan', 'Pangkat/Golongan', 'Satuan', 'Jumlah Kegiatan', 'Jumlah Kotor', 'Pajak', 'Jumlah Bersih', 'Tanda Tangan'];
+headers.forEach((h, i) => { ws.getCell(headerRowNum, i + 1).value = h; });
+ws.getRow(headerRowNum).height = 28;
+for (let c = 1; c <= 11; c++) {
+  const cell = ws.getCell(headerRowNum, c);
+  cell.font = { bold: true, size: 9.5 };
+  cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+  cell.border = thin;
+}
+
+const startRow = headerRowNum + 1;
   rows.forEach((r, idx) => {
     const rn = startRow + idx, no = idx + 1;
     const row = ws.getRow(rn);
@@ -8899,9 +8978,10 @@ async function handleBulkPrintPayrollPdf() {
         const db = validDbs[d];
         const rows = computePayrollRowsFromPeserta(db.peserta, rep.nominalDefault || 0);
         const meta = {
-          judulTim: db.judulOverride || rep.judulSk || rep.judulLaporan || '',
-          nomorSk: rep.nomorSk || '-',
-          tanggalSk: formatTanggalIndo(rep.tanggalSk, false) || '-',
+        judulTim: db.judulOverride || rep.judulSk || rep.judulLaporan || '',
+        nomorSk: rep.nomorSk || '-',
+        tanggalSk: formatTanggalIndo(rep.tanggalSk, false) || '-',
+        namaKegiatan: stripFormatMarkers(rep.judulLaporan || ''),
           namaPpk: rep.namaPpk || '(Nama PPK)',
           nipPpk: rep.nipPpk || '-',
           namaBendahara: rep.namaBendahara || '(Nama Bendahara)',
@@ -8992,6 +9072,7 @@ const LOG_ACTION_META = {
    KUNCI_KELOMPOK: { label: 'Kunci Kelompok', badge: 'badge-warn', cat: 'KELOMPOK' },
 BUKA_KUNCI_KELOMPOK: { label: 'Buka Kunci Kelompok', badge: 'badge-blue', cat: 'KELOMPOK' },
   EDIT_PESERTA_MATRIKS: { label: 'Edit Peserta Kelompok', badge: 'badge-blue', cat: 'KELOMPOK' },
+   SINKRON_DATA_SK: { label: 'Sinkron Data SK', badge: 'badge-blue', cat: 'KELOMPOK' },
   BUAT_LAPORAN: { label: 'Buat Laporan', badge: 'badge-green', cat: 'LAPORAN' },
   EDIT_LAPORAN: { label: 'Edit Laporan', badge: 'badge-blue', cat: 'LAPORAN' },
   IMPORT_PDF: { label: 'Import PDF Batch', badge: 'badge-green', cat: 'LAPORAN' },
