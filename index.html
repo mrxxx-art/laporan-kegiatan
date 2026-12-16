@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=5.3">
+  <link rel="stylesheet" href="styles.css?v=5.4">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -624,6 +624,7 @@
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-edit-group">✏️ Edit Kelompok</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-sync-sk">🔄 Sinkron Data SK</button>
               <button type="button" class="btn btn-warn btn-sm hidden" id="btn-detail-edit-peserta">👥 Edit Peserta Kegiatan</button>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-unit-peserta">🏢 Unit Peserta</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-disbursement">💸 Status Pencairan</button>
               <button type="button" class="btn btn-outline btn-sm admin-only hidden" id="btn-detail-clear-history">🧹 Hapus Riwayat Cetak/Edit</button>
               <button type="button" class="btn btn-success btn-sm" id="btn-detail-pay-excel">📊 Bayar Kelompok (XLS)</button>
@@ -1116,11 +1117,21 @@
           <div id="rekap-groups-order-list" class="rekap-order-list"></div>
         </div>
 
+        <!-- 2B. URUTAN UNIT KERJA (OPSIONAL — MUNCUL JIKA ADA PESERTA YANG SUDAH DIATUR UNIT KERJANYA) -->
+        <div id="rekap-units-order-section" class="rekap-section hidden">
+          <div class="sub-header">
+            <label>🏢 Urutan Unit Kerja untuk Pengurutan Nama <small class="muted">(Tidak tercetak pada output Excel/PDF)</small></label>
+            <button type="button" class="btn btn-xs btn-primary" id="btn-rekap-apply-unit-order">🏢 Terapkan Urutan Unit Kerja</button>
+          </div>
+          <div id="rekap-units-order-list" class="rekap-order-list"></div>
+        </div>
+
         <!-- 3. ATUR URUTAN DAFTAR NAMA (BARIS OUTPUT) -->
         <div class="rekap-section">
           <div class="sub-header">
-            <label>2. Urutan Daftar Nama Peserta (<span id="rekap-names-count">0</span> Orang)</label>
+            <label>2. Urutan Daftar Nama Peserta (<span id="rekap-names-count">0</span> Orang) <small class="muted">— tetap bisa geser ↑↓ per peserta</small></label>
             <div class="inline-controls">
+              <button type="button" class="btn btn-xs btn-primary" id="btn-rekap-sort-unit">🏢 Urut Unit Kerja</button>
               <button type="button" class="btn btn-xs btn-outline" id="btn-rekap-sort-az">Urut A–Z</button>
               <button type="button" class="btn btn-xs btn-outline" id="btn-rekap-sort-total">Total Terbesar</button>
               <button type="button" class="btn btn-xs btn-outline" id="btn-rekap-sort-orig">Urutan Asli</button>
@@ -1193,6 +1204,56 @@
       </div>
     </div>
   </div>
-  <script src="app.js?v=4.25" defer></script>
+
+  <!-- MODAL EDIT UNIT KERJA & URUTAN PESERTA PER KELOMPOK (OPSIONAL, TIDAK TERCETAK) -->
+  <div id="modal-group-unit-peserta" class="overlay hidden">
+    <div class="modal-card modal-card-wide card-3d">
+      <div class="card-header">
+        <div>
+          <h3>🏢 Edit Unit Kerja &amp; Urutan Peserta (Opsional)</h3>
+          <small class="muted" id="grp-unit-modal-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-grp-unit-modal">✕</button>
+      </div>
+
+      <div class="move-info-note" style="margin-bottom:10px;">
+        ℹ️ <b>Catatan:</b> Unit kerja peserta ini <b>tidak akan tercetak di dokumen mana pun</b>. Fungsinya khusus untuk membantu pengurutan daftar nama peserta saat cetak Rekap Kotor &amp; Bersih (urutan antar unit kerja maupun urutan nama di dalam tiap unit kerja akan dipertahankan).
+      </div>
+
+      <div class="rekap-modal-body">
+        <!-- 1. TAMBAH & ATUR URUTAN UNIT KERJA -->
+        <div class="rekap-section">
+          <div class="sub-header">
+            <label>1. Daftar &amp; Urutan Unit Kerja</label>
+            <button type="button" class="btn btn-xs btn-secondary" id="btn-grp-unit-autofill" title="Isi otomatis unit kerja peserta berdasarkan pengaturan di kelompok lain">✨ Isi Otomatis dari Kelompok Lain</button>
+          </div>
+          <div class="input-with-btn" style="margin-bottom:10px;">
+            <input type="text" id="grp-unit-new-name" list="grp-unit-datalist" placeholder="Ketik atau pilih nama Unit Kerja (mis: Subbag Perlengkapan, Pimpinan, Keuangan)...">
+            <datalist id="grp-unit-datalist"></datalist>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-grp-unit-add">+ Tambah Unit</button>
+          </div>
+          <div id="grp-unit-order-list" class="rekap-order-list"></div>
+        </div>
+
+        <!-- 2. ATUR UNIT KERJA & URUTAN PESERTA DI DALAM TIAP UNIT -->
+        <div class="rekap-section">
+          <div class="sub-header">
+            <label>2. Pengelompokan &amp; Urutan Nama Peserta per Unit Kerja</label>
+            <small class="muted">Gunakan tombol ↑ ↓ untuk mengatur urutan nama pertama s.d. terakhir di dalam tiap unit</small>
+          </div>
+          <div id="grp-unit-members-container" class="unit-groups-stack"></div>
+        </div>
+      </div>
+
+      <div class="form-footer-bar" style="justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
+        <span class="muted" id="grp-unit-summary-info" style="font-size:12.5px;font-weight:600;"></span>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-outline" id="btn-cancel-grp-unit-modal">Batal</button>
+          <button type="button" class="btn btn-success" id="btn-save-grp-unit-modal">💾 Simpan Unit Kerja Peserta</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js?v=4.27" defer></script>
 </body>
 </html>
