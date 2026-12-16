@@ -1305,3 +1305,76 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
   color: #64748b;
   white-space: nowrap;
 }
+
+/* ================= STATUS PENCAIRAN (DICAIRKAN / TIDAK DICAIRKAN) ================= */
+.disb-choice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.disb-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1.5px solid #cbd5e1;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all .15s;
+}
+.disb-choice-card strong {
+  display: block;
+  font-size: 13.5px;
+  color: #0f172a;
+}
+.disb-choice-card small {
+  display: block;
+  font-size: 11.5px;
+  margin-top: 2px;
+}
+.disb-choice-yes:has(input:checked) {
+  background: #f0fdf4;
+  border-color: #16a34a;
+  box-shadow: 0 3px 0 #86efac;
+}
+.disb-choice-no:has(input:checked) {
+  background: #fef2f2;
+  border-color: #dc2626;
+  box-shadow: 0 3px 0 #fca5a5;
+}
+.ket-cair-yes {
+  background: #dcfce7;
+  border-color: #4ade80;
+  color: #14532d;
+}
+.ket-cair-no {
+  background: #fee2e2;
+  border-color: #f87171;
+  color: #7f1d1d;
+}
+.grp-disb-box {
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.38;
+  border: 1px solid #cbd5e1;
+}
+.grp-disb-yes {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+.grp-disb-no {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #991b1b;
+}
+.grp-disb-note {
+  display: block;
+  margin-top: 2px;
+  color: #334155;
+}
+@media (max-width: 640px) {
+  .disb-choice-grid { grid-template-columns: 1fr; }
+}
