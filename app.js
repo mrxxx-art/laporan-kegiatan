@@ -1405,6 +1405,8 @@ window.toggleGroupLockById = async function (groupId) {
 function resetGroupForm(keepOpen = false) {
   document.getElementById('group-form').reset();
   document.getElementById('grp-id').value = '';
+   const syncWrap = document.getElementById('grp-sync-peserta-order-wrap');
+  if (syncWrap) syncWrap.classList.add('hidden');
   STATE.editGroupReturnTo = null;
   document.getElementById('group-form-title').textContent = '✨ Buat Kelompok Laporan Baru';
   const saveBtn = document.getElementById('btn-save-group');
@@ -1424,7 +1426,59 @@ window.addGroupPesertaRow = function (p = {}) {
   appendPesertaRowToTbody(tbody, p, defaultNominal);
 };
 
+function enableTableRowDragSort(tbody, onSorted = null) {
+  if (!tbody || tbody.dataset.dragSortBound) return;
+  tbody.dataset.dragSortBound = '1';
+  let draggedRow = null;
+
+  tbody.addEventListener('dragstart', (e) => {
+    const tr = e.target.closest('tr');
+    if (!tr || tr.parentElement !== tbody) return;
+    draggedRow = tr;
+    tr.classList.add('row-dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', 'row');
+    }
+  });
+
+  tbody.addEventListener('dragover', (e) => {
+    if (!draggedRow) return;
+    const targetTr = e.target.closest('tr');
+    if (!targetTr || targetTr === draggedRow || targetTr.parentElement !== tbody) return;
+    e.preventDefault();
+    const rect = targetTr.getBoundingClientRect();
+    const insertAfter = (e.clientY - rect.top) > (rect.height / 2);
+    if (insertAfter) tbody.insertBefore(draggedRow, targetTr.nextElementSibling);
+    else tbody.insertBefore(draggedRow, targetTr);
+  });
+
+  const finishDrag = () => {
+    if (!draggedRow) return;
+    draggedRow.classList.remove('row-dragging');
+    draggedRow.draggable = false;
+    draggedRow = null;
+    renumberTbody(tbody);
+    if (onSorted) onSorted();
+  };
+
+  tbody.addEventListener('drop', (e) => {
+    if (!draggedRow) return;
+    e.preventDefault();
+    finishDrag();
+  });
+  tbody.addEventListener('dragend', finishDrag);
+}
+
+function bindRowDragHandle(tr) {
+  const handle = tr.querySelector('.drag-handle');
+  if (!handle) return;
+  handle.addEventListener('mousedown', () => { tr.draggable = true; });
+  handle.addEventListener('mouseup', () => { tr.draggable = false; });
+}
+
 function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
+  enableTableRowDragSort(tbody);
   const tr = document.createElement('tr');
   const dlId = 'gol-dl-' + Math.random().toString(36).slice(2, 8);
   const opts = GOLONGAN_OPTIONS.map(g => `<option value="${g}">`).join('');
@@ -1436,7 +1490,12 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
     : (parseNumberFormatted(defaultNominal) > 0 ? formatNumberInputVal(defaultNominal) : '');
 
   tr.innerHTML = `
-    <td class="p-no center"></td>
+    <td class="p-no center">
+      <div class="row-no-wrap">
+        <span class="drag-handle" title="Tarik untuk mengubah urutan">⋮⋮</span>
+        <span class="p-no-num"></span>
+      </div>
+    </td>
     <td><input type="text" class="p-nama" placeholder="Nama lengkap & gelar" value="${escapeHtml(p.nama || '')}"></td>
     <td><input type="text" class="p-jabatan" placeholder="Mis: Ketua / Anggota" value="${escapeHtml(p.jabatan || '')}"></td>
     <td>
@@ -1446,13 +1505,20 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
     <td><input type="text" class="p-pangkat" placeholder="Otomatis dari Golongan" value="${escapeHtml(initPangkat)}" readonly tabindex="-1" style="background:#f1f5f9;color:#334155;cursor:not-allowed;"></td>
     <td><input type="text" inputmode="numeric" class="p-satuan" placeholder="Rp" value="${escapeHtml(initSatuan)}"></td>
     <td class="p-tax center"><span class="badge badge-blue">0%</span></td>
-    <td class="center"><button type="button" class="btn-del" style="padding:4px 7px;">✕</button></td>
+    <td class="center">
+      <div class="row-order-actions">
+        <button type="button" class="btn-xs btn-outline p-up" title="Geser ke Atas">↑</button>
+        <button type="button" class="btn-xs btn-outline p-dn" title="Geser ke Bawah">↓</button>
+        <button type="button" class="btn-del" style="padding:4px 7px;" title="Hapus">✕</button>
+      </div>
+    </td>
   `;
 
   const golInp = tr.querySelector('.p-golongan');
   const pangkatInp = tr.querySelector('.p-pangkat');
   const satuanInp = tr.querySelector('.p-satuan');
   bindRupiahInput(satuanInp);
+  bindRowDragHandle(tr);
 
   const syncGolonganAndTax = () => {
     const golVal = golInp.value.trim();
@@ -1466,6 +1532,18 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
 
   golInp.addEventListener('input', syncGolonganAndTax);
   golInp.addEventListener('change', syncGolonganAndTax);
+  tr.querySelector('.p-up').onclick = () => {
+    if (tr.previousElementSibling) {
+      tbody.insertBefore(tr, tr.previousElementSibling);
+      renumberTbody(tbody);
+    }
+  };
+  tr.querySelector('.p-dn').onclick = () => {
+    if (tr.nextElementSibling) {
+      tbody.insertBefore(tr.nextElementSibling, tr);
+      renumberTbody(tbody);
+    }
+  };
   tr.querySelector('.btn-del').onclick = () => { tr.remove(); renumberTbody(tbody); };
   tbody.appendChild(tr);
   syncGolonganAndTax();
@@ -1473,9 +1551,18 @@ function appendPesertaRowToTbody(tbody, p = {}, defaultNominal = '') {
 }
 
 function renumberTbody(tbody) {
-  tbody.querySelectorAll('tr').forEach((tr, i) => {
-    const c = tr.querySelector('.p-no');
-    if (c) c.textContent = i + 1;
+  const rows = Array.from(tbody.querySelectorAll('tr'));
+  rows.forEach((tr, i) => {
+    const numSpan = tr.querySelector('.p-no-num');
+    if (numSpan) numSpan.textContent = i + 1;
+    else {
+      const c = tr.querySelector('.p-no');
+      if (c) c.textContent = i + 1;
+    }
+    const btnUp = tr.querySelector('.p-up');
+    const btnDn = tr.querySelector('.p-dn');
+    if (btnUp) btnUp.disabled = (i === 0);
+    if (btnDn) btnDn.disabled = (i === rows.length - 1);
   });
 }
 
@@ -1699,6 +1786,10 @@ window.editGroupById = async function (id, returnTo = null, replaceRoute = false
     openGroupFormCard();
     STATE.editGroupReturnTo = returnTo;
     document.getElementById('grp-id').value = g.id || '';
+     const syncWrap = document.getElementById('grp-sync-peserta-order-wrap');
+    const syncCb = document.getElementById('grp-sync-peserta-order');
+    if (syncWrap) syncWrap.classList.remove('hidden');
+    if (syncCb) syncCb.checked = true;
     document.getElementById('group-form-title').textContent = '✏️ Edit Kelompok: ' + (g.judulSk || g.nomorSk);
     const saveBtn = document.getElementById('btn-save-group');
     if (saveBtn) {
@@ -3755,6 +3846,7 @@ window.addPesertaRow = function (p = {}) {
 };
 // ==================== MULTI DAFTAR BAYAR PER 1 LAPORAN ====================
 function appendReportPesertaRow(tbody, p = {}, defaultNominal = '', onUpdateCallback = null) {
+  enableTableRowDragSort(tbody, onUpdateCallback);
   const tr = document.createElement('tr');
   const dlId = 'gol-dl-' + Math.random().toString(36).slice(2, 8);
   const opts = GOLONGAN_OPTIONS.map(g => `<option value="${g}">`).join('');
@@ -3767,7 +3859,12 @@ function appendReportPesertaRow(tbody, p = {}, defaultNominal = '', onUpdateCall
   const initJml = Math.max(1, Number(p.jumlahKegiatan || 1));
 
   tr.innerHTML = `
-    <td class="p-no center"></td>
+    <td class="p-no center">
+      <div class="row-no-wrap">
+        <span class="drag-handle" title="Tarik untuk mengubah urutan">⋮⋮</span>
+        <span class="p-no-num"></span>
+      </div>
+    </td>
     <td><input type="text" class="p-nama" placeholder="Nama lengkap & gelar" value="${escapeHtml(p.nama || '')}"></td>
     <td><input type="text" class="p-jabatan" placeholder="Mis: Ketua / Anggota" value="${escapeHtml(p.jabatan || '')}"></td>
     <td>
@@ -3778,7 +3875,13 @@ function appendReportPesertaRow(tbody, p = {}, defaultNominal = '', onUpdateCall
     <td><input type="text" inputmode="numeric" class="p-satuan" placeholder="Rp" value="${escapeHtml(initSatuan)}"></td>
     <td><input type="number" class="p-jml-keg" min="1" step="1" value="${initJml}" style="width:68px;text-align:center;"></td>
     <td class="p-tax center"><span class="badge badge-blue">0%</span></td>
-    <td class="center"><button type="button" class="btn-del" style="padding:4px 7px;">✕</button></td>
+    <td class="center">
+      <div class="row-order-actions">
+        <button type="button" class="btn-xs btn-outline p-up" title="Geser ke Atas">↑</button>
+        <button type="button" class="btn-xs btn-outline p-dn" title="Geser ke Bawah">↓</button>
+        <button type="button" class="btn-del" style="padding:4px 7px;" title="Hapus">✕</button>
+      </div>
+    </td>
   `;
 
   const golInp = tr.querySelector('.p-golongan');
@@ -3786,6 +3889,7 @@ function appendReportPesertaRow(tbody, p = {}, defaultNominal = '', onUpdateCall
   const satuanInp = tr.querySelector('.p-satuan');
   const jmlInp = tr.querySelector('.p-jml-keg');
   bindRupiahInput(satuanInp);
+  bindRowDragHandle(tr);
 
   const syncRow = () => {
     const golVal = golInp.value.trim();
@@ -3802,6 +3906,18 @@ function appendReportPesertaRow(tbody, p = {}, defaultNominal = '', onUpdateCall
   golInp.addEventListener('change', syncRow);
   satuanInp.addEventListener('input', () => { if (onUpdateCallback) onUpdateCallback(); });
   jmlInp.addEventListener('input', () => { if (onUpdateCallback) onUpdateCallback(); });
+  tr.querySelector('.p-up').onclick = () => {
+    if (tr.previousElementSibling) {
+      tbody.insertBefore(tr, tr.previousElementSibling);
+      renumberTbody(tbody);
+    }
+  };
+  tr.querySelector('.p-dn').onclick = () => {
+    if (tr.nextElementSibling) {
+      tbody.insertBefore(tr.nextElementSibling, tr);
+      renumberTbody(tbody);
+    }
+  };
   tr.querySelector('.btn-del').onclick = () => {
     tr.remove();
     renumberTbody(tbody);
@@ -3886,7 +4002,7 @@ function addDaftarBayarCard(db = {}) {
       <table class="data-table compact-table">
         <thead>
           <tr>
-            <th style="width:36px">No</th>
+            <th style="width:54px" class="center">No</th>
             <th>Nama Peserta</th>
             <th>Jabatan</th>
             <th>Golongan</th>
@@ -3895,6 +4011,7 @@ function addDaftarBayarCard(db = {}) {
             <th style="width:76px">Jml Keg</th>
             <th style="width:60px">Pajak</th>
             <th style="width:40px"></th>
+            <th style="width:104px" class="center">Urut / Hapus</th>
           </tr>
         </thead>
         <tbody class="db-peserta-tbody"></tbody>
@@ -6612,6 +6729,26 @@ function generateRandomBalancedMatrix() {
     'success'
   );
 }
+
+function moveMatrixParticipant(pIdx, dir) {
+  const m = STATE.participantMatrix;
+  if (!m) return;
+  const nextIdx = pIdx + dir;
+  if (nextIdx < 0 || nextIdx >= m.participants.length) return;
+
+  [m.participants[pIdx], m.participants[nextIdx]] = [m.participants[nextIdx], m.participants[pIdx]];
+  [m.checks[pIdx], m.checks[nextIdx]] = [m.checks[nextIdx], m.checks[pIdx]];
+  [m.targets[pIdx], m.targets[nextIdx]] = [m.targets[nextIdx], m.targets[pIdx]];
+
+  const wrap = document.querySelector('#modal-group-participants .matrix-table-wrap');
+  const prevTop = wrap ? wrap.scrollTop : 0;
+  const prevLeft = wrap ? wrap.scrollLeft : 0;
+  renderParticipantMatrixTable();
+  if (wrap) {
+    wrap.scrollTop = prevTop;
+    wrap.scrollLeft = prevLeft;
+  }
+}
 function renderParticipantMatrixTable() {
   const m = STATE.participantMatrix;
   if (!m) return;
@@ -6663,6 +6800,10 @@ function renderParticipantMatrixTable() {
       <td class="col-sticky-no">${pIdx + 1}</td>
       <td class="col-sticky-name">
         <div class="matrix-name-cell">
+          <div class="matrix-order-btns">
+            <button type="button" class="btn-xs btn-outline matrix-p-up" data-pidx="${pIdx}" ${pIdx === 0 ? 'disabled' : ''} title="Geser peserta ke atas">↑</button>
+            <button type="button" class="btn-xs btn-outline matrix-p-dn" data-pidx="${pIdx}" ${pIdx === m.participants.length - 1 ? 'disabled' : ''} title="Geser peserta ke bawah">↓</button>
+          </div>
           <div class="matrix-name-meta">
             <strong>${escapeHtml(p.nama)}</strong>
             <small>${escapeHtml(metaLine || '-')}</small>
@@ -6690,6 +6831,13 @@ function renderParticipantMatrixTable() {
 
     tr.innerHTML = rowHtml;
     tbody.appendChild(tr);
+  });
+
+   tbody.querySelectorAll('.matrix-p-up').forEach(btn => {
+    btn.onclick = () => moveMatrixParticipant(Number(btn.dataset.pidx), -1);
+  });
+  tbody.querySelectorAll('.matrix-p-dn').forEach(btn => {
+    btn.onclick = () => moveMatrixParticipant(Number(btn.dataset.pidx), 1);
   });
 
   // Event input Target Kegiatan per peserta
@@ -6835,10 +6983,11 @@ async function saveGroupParticipantsMatrix() {
   setLoading(true, `Menyimpan keterlibatan peserta pada ${updates.length} kegiatan...`);
   try {
     const res = await apiCall('updateGroupParticipantsMatrix', {
-  groupId: m.groupId,
-  groupTitle: m.judulSk,
-  updates
-});
+      groupId: m.groupId,
+      groupTitle: m.judulSk,
+      updates,
+      groupPesertaOrder: m.participants.map(p => p.nama)
+    });
     closeGroupParticipantsModal();
     showToast(res.message || `Daftar peserta berhasil disimpan ke ${updates.length} kegiatan.`, 'success');
     await Promise.all([loadGroupsList(true), loadReportsList(true)]);
@@ -11556,9 +11705,10 @@ document.addEventListener('DOMContentLoaded', () => {
       sharedUnits: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('grp-share-units') : [],
       sharedUsers: STATE.user && STATE.user.role === 'admin' ? getCheckedValues('grp-share-users') : []
     };
+    const syncPesertaOrder = !!(group.id && document.getElementById('grp-sync-peserta-order')?.checked);
     setLoading(true, 'Menyimpan Kelompok Laporan...');
     try {
-      const res = await apiCall('saveGroup', { group });
+      const res = await apiCall('saveGroup', { group, syncPesertaOrder });
       const returnToDaftar = STATE.editGroupReturnTo === 'daftar-laporan';
       const prevDetailKey = STATE.selectedReportGroupKey;
       STATE.editGroupReturnTo = null;
@@ -11566,7 +11716,10 @@ document.addEventListener('DOMContentLoaded', () => {
       if (saveBtn) saveBtn.textContent = '💾 Simpan Kelompok & Lanjut Isi Kegiatan ➜';
 
       showToast(res.message, 'success');
-      await loadGroupsList(true);
+      await Promise.all([
+        loadGroupsList(true),
+        syncPesertaOrder ? loadReportsList(true) : Promise.resolve()
+      ]);
       resetGroupForm(false);
 
       if (returnToDaftar) {
