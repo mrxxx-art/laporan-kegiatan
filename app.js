@@ -33,6 +33,7 @@ const STATE = {
   selectedReportGroupKeys: new Set(),
   rekapModalState: null,
    disbModalContext: null,
+   groupUnitModalState: null,
   backupSelectedIds: new Set(),
   moveTargetGroupId: '',
   editGroupReturnTo: null,
@@ -5613,6 +5614,7 @@ function buildReportGroupsSummary() {
       disbursementNote: String(g.disbursementNote || ''),
       disbursementUpdatedAt: String(g.disbursementUpdatedAt || ''),
       disbursementUpdatedByName: String(g.disbursementUpdatedByName || ''),
+       participantUnitConfig: (g.participantUnitConfig && typeof g.participantUnitConfig === 'object') ? g.participantUnitConfig : null,
       masterPeserta: Array.isArray(g.peserta) ? g.peserta : [],
       reports: []
     };
@@ -5851,6 +5853,16 @@ function renderDaftarLaporanGroups() {
         : (g.disbursementStatus === 'tidak_dicairkan' ? '❌ Tdk Cair' : '💸 Pencairan');
       bDisb.onclick = () => openGroupDisbursementModal(g);
       act.appendChild(bDisb);
+       const unitAssignedCnt = (g.participantUnitConfig && Array.isArray(g.participantUnitConfig.assignments))
+        ? g.participantUnitConfig.assignments.filter(x => x && x.unitKerja).length
+        : 0;
+      const bUnitP = document.createElement('button');
+      bUnitP.type = 'button';
+      bUnitP.className = unitAssignedCnt > 0 ? 'btn btn-secondary btn-xs' : 'btn btn-outline btn-xs';
+      bUnitP.textContent = unitAssignedCnt > 0 ? `🏢 Unit (${unitAssignedCnt})` : '🏢 Unit Peserta';
+      bUnitP.title = 'Edit Unit Kerja & Urutan Peserta (opsional, untuk pengurutan rekap)';
+      bUnitP.onclick = () => openGroupUnitPesertaModal(g);
+      act.appendChild(bUnitP);
     }
     if (g.canManageGroupLock && g.groupId) {
       const bLockGrp = document.createElement('button');
@@ -5983,6 +5995,21 @@ if (btnDetailLock) {
 
   const btnDetailPeserta = document.getElementById('btn-detail-edit-peserta');
    const btnDetailDisb = document.getElementById('btn-detail-disbursement');
+   const btnDetailUnitP = document.getElementById('btn-detail-unit-peserta');
+  if (btnDetailUnitP) {
+    if (canModifyGroupObj(g)) {
+      const uCnt = (g.participantUnitConfig && Array.isArray(g.participantUnitConfig.assignments))
+        ? g.participantUnitConfig.assignments.filter(x => x && x.unitKerja).length
+        : 0;
+      btnDetailUnitP.classList.remove('hidden');
+      btnDetailUnitP.className = uCnt > 0 ? 'btn btn-secondary btn-sm' : 'btn btn-outline btn-sm';
+      btnDetailUnitP.textContent = uCnt > 0 ? `🏢 Unit Peserta (${uCnt})` : '🏢 Unit Peserta';
+      btnDetailUnitP.onclick = () => openGroupUnitPesertaModal(g);
+    } else {
+      btnDetailUnitP.classList.add('hidden');
+      btnDetailUnitP.onclick = null;
+    }
+  }
   if (btnDetailDisb) {
     if (canModifyGroupObj(g)) {
       btnDetailDisb.classList.remove('hidden');
@@ -9649,6 +9676,411 @@ async function saveDisbursementModal() {
     setLoading(false);
   }
 }
+// ==================== MODAL EDIT UNIT KERJA & URUTAN PESERTA PER KELOMPOK ====================
+function collectKnownUnitNames() {
+  const map = new Map();
+  const add = (nm) => {
+    const clean = String(nm || '').replace(/\s+/g, ' ').trim();
+    const k = normKey(clean);
+    if (!k || k === 'administrator pusat' || map.has(k)) return;
+    map.set(k, clean);
+  };
+  (STATE.unitsCache || []).forEach(u => add(u.namaUnit));
+  (STATE.groupsCache || []).forEach(g => {
+    const cfg = g && g.participantUnitConfig;
+    if (cfg && Array.isArray(cfg.unitOrder)) cfg.unitOrder.forEach(add);
+    if (cfg && Array.isArray(cfg.assignments)) cfg.assignments.forEach(a => add(a && a.unitKerja));
+  });
+  return Array.from(map.values());
+}
+
+function findUnitAssignmentForName(rawName, cfg) {
+  if (!cfg || !Array.isArray(cfg.assignments) || !cfg.assignments.length) return null;
+  const exact = normKey(rawName);
+  // 1. Cek cocok persis dulu
+  for (let i = 0; i < cfg.assignments.length; i++) {
+    const a = cfg.assignments[i];
+    if (a && normKey(a.nama) === exact) return a;
+  }
+  // 2. Cek cocok pintar (typo / gelar / panggilan)
+  for (let i = 0; i < cfg.assignments.length; i++) {
+    const a = cfg.assignments[i];
+    if (a && a.nama && areNamesSimilar(rawName, a.nama)) return a;
+  }
+  return null;
+}
+
+function openGroupUnitPesertaModal(groupObj) {
+  if (!groupObj || !groupObj.groupId) {
+    return showToast('Kelompok belum tersimpan di database.', 'warn');
+  }
+
+  // Kumpulkan seluruh peserta unik dari master kelompok + seluruh kegiatan dalam kelompok ini
+  const namesMap = new Map();
+  const pushName = (nm) => {
+    const clean = String(nm || '').replace(/\s+/g, ' ').trim();
+    const k = normKey(clean);
+    if (!k || namesMap.has(k)) return;
+    namesMap.set(k, clean);
+  };
+
+  (groupObj.masterPeserta || []).forEach(p => pushName(p && p.nama));
+  (groupObj.reports || []).forEach(r => {
+    const dbSets = (Array.isArray(r.daftarBayarList) && r.daftarBayarList.length)
+      ? r.daftarBayarList.map(db => db.peserta || [])
+      : [r.peserta || []];
+    dbSets.forEach(arr => arr.forEach(p => pushName(p && p.nama)));
+  });
+
+  if (!namesMap.size) {
+    return showToast('Belum ada peserta pada kelompok ini. Tambahkan peserta melalui Edit Kelompok terlebih dahulu.', 'warn');
+  }
+
+  const savedCfg = (groupObj.participantUnitConfig && typeof groupObj.participantUnitConfig === 'object')
+    ? groupObj.participantUnitConfig
+    : { unitOrder: [], assignments: [] };
+
+  const unitOrder = [];
+  const unitSeen = new Set();
+  const addUnitOrder = (u) => {
+    const clean = String(u || '').replace(/\s+/g, ' ').trim();
+    const k = normKey(clean);
+    if (!k || unitSeen.has(k)) return;
+    unitSeen.add(k);
+    unitOrder.push(clean);
+  };
+
+  (savedCfg.unitOrder || []).forEach(addUnitOrder);
+
+  const participants = [];
+  let seq = 0;
+  namesMap.forEach((nama, exactKey) => {
+    const hit = findUnitAssignmentForName(nama, savedCfg);
+    const unitKerja = (hit && hit.unitKerja) ? String(hit.unitKerja).replace(/\s+/g, ' ').trim() : '';
+    if (unitKerja) addUnitOrder(unitKerja);
+    participants.push({
+      id: 'gup_' + (seq++),
+      nama,
+      exactKey,
+      unitKerja,
+      orderInUnit: (hit && Number.isFinite(Number(hit.order))) ? Number(hit.order) : seq
+    });
+  });
+
+  // Rapikan indeks orderInUnit per unit agar berurutan 0, 1, 2, ...
+  normalizeGroupUnitOrders(participants);
+
+  STATE.groupUnitModalState = {
+    groupId: groupObj.groupId,
+    groupKey: groupObj.key,
+    title: groupObj.judulSk || groupObj.nomorSk || groupObj.groupId,
+    unitOrder,
+    participants
+  };
+
+  document.getElementById('grp-unit-modal-subtitle').textContent =
+    `Kelompok: ${STATE.groupUnitModalState.title} • ${participants.length} Peserta`;
+
+  const dl = document.getElementById('grp-unit-datalist');
+  if (dl) {
+    dl.innerHTML = collectKnownUnitNames().map(u => `<option value="${escapeHtml(u)}"></option>`).join('');
+  }
+  const newUnitInp = document.getElementById('grp-unit-new-name');
+  if (newUnitInp) newUnitInp.value = '';
+
+  renderGroupUnitModal();
+  document.getElementById('modal-group-unit-peserta').classList.remove('hidden');
+}
+
+function normalizeGroupUnitOrders(participants) {
+  const byUnit = new Map();
+  participants.forEach(p => {
+    const uk = normKey(p.unitKerja);
+    if (!byUnit.has(uk)) byUnit.set(uk, []);
+    byUnit.get(uk).push(p);
+  });
+  byUnit.forEach(list => {
+    list.sort((a, b) => a.orderInUnit - b.orderInUnit);
+    list.forEach((p, idx) => { p.orderInUnit = idx; });
+  });
+}
+
+function closeGroupUnitPesertaModal() {
+  document.getElementById('modal-group-unit-peserta').classList.add('hidden');
+  STATE.groupUnitModalState = null;
+}
+
+function addUnitToGroupUnitModal() {
+  const st = STATE.groupUnitModalState;
+  const inp = document.getElementById('grp-unit-new-name');
+  if (!st || !inp) return;
+  const clean = inp.value.replace(/\s+/g, ' ').trim();
+  if (!clean) return showToast('Ketik atau pilih nama Unit Kerja terlebih dahulu.', 'warn');
+  if (st.unitOrder.some(u => normKey(u) === normKey(clean))) {
+    inp.value = '';
+    return showToast(`Unit "${clean}" sudah ada dalam daftar.`, 'info');
+  }
+  st.unitOrder.push(clean);
+  inp.value = '';
+  renderGroupUnitModal();
+}
+
+function autoFillUnitsFromOtherGroups() {
+  const st = STATE.groupUnitModalState;
+  if (!st) return;
+  const otherGroups = (STATE.groupsCache || []).filter(g =>
+    g.id !== st.groupId && g.participantUnitConfig && Array.isArray(g.participantUnitConfig.assignments) && g.participantUnitConfig.assignments.length
+  );
+  if (!otherGroups.length) {
+    return showToast('Belum ada kelompok lain yang mengatur unit kerja peserta.', 'info');
+  }
+
+  let filled = 0;
+  st.participants.forEach(p => {
+    if (p.unitKerja) return;
+    for (let i = 0; i < otherGroups.length; i++) {
+      const cfg = otherGroups[i].participantUnitConfig;
+      const hit = findUnitAssignmentForName(p.nama, cfg);
+      if (hit && hit.unitKerja) {
+        const cleanUnit = String(hit.unitKerja).replace(/\s+/g, ' ').trim();
+        if (!st.unitOrder.some(u => normKey(u) === normKey(cleanUnit))) {
+          st.unitOrder.push(cleanUnit);
+        }
+        const canonicalUnit = st.unitOrder.find(u => normKey(u) === normKey(cleanUnit)) || cleanUnit;
+        p.unitKerja = canonicalUnit;
+        p.orderInUnit = Number.isFinite(Number(hit.order)) ? Number(hit.order) : 9999;
+        filled++;
+        break;
+      }
+    }
+  });
+
+  if (filled === 0) {
+    return showToast('Semua peserta sudah memiliki unit kerja atau tidak ditemukan kecocokan di kelompok lain.', 'info');
+  }
+  normalizeGroupUnitOrders(st.participants);
+  renderGroupUnitModal();
+  showToast(`Berhasil mengisi otomatis unit kerja untuk ${filled} peserta dari kelompok lain.`, 'success');
+}
+
+function renderGroupUnitModal() {
+  const st = STATE.groupUnitModalState;
+  if (!st) return;
+
+  // 1. Daftar Urutan Unit Kerja
+  const unitListEl = document.getElementById('grp-unit-order-list');
+  unitListEl.innerHTML = '';
+  if (!st.unitOrder.length) {
+    unitListEl.innerHTML = '<div class="muted" style="font-size:12.5px;padding:6px 2px;">Belum ada Unit Kerja ditambahkan. Tambahkan nama Unit Kerja di atas (atau klik "Isi Otomatis dari Kelompok Lain").</div>';
+  } else {
+    st.unitOrder.forEach((uName, uIdx) => {
+      const cnt = st.participants.filter(p => normKey(p.unitKerja) === normKey(uName)).length;
+      const item = document.createElement('div');
+      item.className = 'rekap-order-item';
+      item.innerHTML = `
+        <div class="rekap-order-item-left">
+          <span class="rekap-order-num">${uIdx + 1}</span>
+          <div class="rekap-order-title">🏢 ${escapeHtml(uName)} <span class="badge badge-blue" style="font-size:10.5px;margin-left:4px;">${cnt} orang</span></div>
+        </div>
+        <div class="inline-controls" style="gap:4px;">
+          <button type="button" class="btn btn-xs btn-outline btn-u-up" ${uIdx === 0 ? 'disabled' : ''} title="Geser Unit ke Atas">↑</button>
+          <button type="button" class="btn btn-xs btn-outline btn-u-dn" ${uIdx === st.unitOrder.length - 1 ? 'disabled' : ''} title="Geser Unit ke Bawah">↓</button>
+          <button type="button" class="btn btn-xs btn-del btn-u-del" title="Hapus Unit (peserta dipindah ke Tanpa Unit)">✕</button>
+        </div>
+      `;
+      item.querySelector('.btn-u-up').onclick = () => {
+        if (uIdx === 0) return;
+        [st.unitOrder[uIdx - 1], st.unitOrder[uIdx]] = [st.unitOrder[uIdx], st.unitOrder[uIdx - 1]];
+        renderGroupUnitModal();
+      };
+      item.querySelector('.btn-u-dn').onclick = () => {
+        if (uIdx >= st.unitOrder.length - 1) return;
+        [st.unitOrder[uIdx + 1], st.unitOrder[uIdx]] = [st.unitOrder[uIdx], st.unitOrder[uIdx + 1]];
+        renderGroupUnitModal();
+      };
+      item.querySelector('.btn-u-del').onclick = () => {
+        st.unitOrder.splice(uIdx, 1);
+        st.participants.forEach(p => {
+          if (normKey(p.unitKerja) === normKey(uName)) p.unitKerja = '';
+        });
+        normalizeGroupUnitOrders(st.participants);
+        renderGroupUnitModal();
+      };
+      unitListEl.appendChild(item);
+    });
+  }
+
+  // 2. Pengelompokan & Urutan Peserta per Unit Kerja
+  const container = document.getElementById('grp-unit-members-container');
+  container.innerHTML = '';
+
+  const buildUnitOptionsHtml = (selectedUnit) => {
+    const selNorm = normKey(selectedUnit);
+    return `<option value="">-- Tanpa Unit Kerja --</option>` +
+      st.unitOrder.map(u => `<option value="${escapeHtml(u)}" ${normKey(u) === selNorm ? 'selected' : ''}>${escapeHtml(u)}</option>`).join('');
+  };
+
+  const renderPanel = (unitName, isUnassigned = false) => {
+    const uNorm = isUnassigned ? '' : normKey(unitName);
+    const members = st.participants
+      .filter(p => (isUnassigned ? !p.unitKerja : normKey(p.unitKerja) === uNorm))
+      .sort((a, b) => a.orderInUnit - b.orderInUnit);
+
+    const panel = document.createElement('div');
+    panel.className = 'unit-group-panel' + (isUnassigned ? ' unit-group-unassigned' : '');
+    panel.innerHTML = `
+      <div class="unit-group-panel-head">
+        <span>${isUnassigned ? '📋 Belum Diatur / Tanpa Unit Kerja' : '🏢 ' + escapeHtml(unitName)}</span>
+        <span class="badge ${isUnassigned ? 'badge-warn' : 'badge-green'}">${members.length} Peserta</span>
+      </div>
+      <div class="unit-member-list"></div>
+    `;
+
+    const listBox = panel.querySelector('.unit-member-list');
+    if (!members.length) {
+      listBox.innerHTML = `<div class="muted" style="font-size:12px;padding:4px 6px;">Belum ada peserta di unit ini. Pilih unit ini pada dropdown peserta di bawah.</div>`;
+    } else {
+      members.forEach((p, mIdx) => {
+        const row = document.createElement('div');
+        row.className = 'unit-member-row';
+        row.innerHTML = `
+          <div class="unit-member-left">
+            <span class="rekap-order-num">${mIdx + 1}</span>
+            <strong style="overflow-wrap:anywhere;">${escapeHtml(p.nama)}</strong>
+          </div>
+          <div class="inline-controls" style="gap:6px;">
+            <select class="unit-member-select">${buildUnitOptionsHtml(p.unitKerja)}</select>
+            <button type="button" class="btn btn-xs btn-outline btn-pm-up" ${mIdx === 0 ? 'disabled' : ''} title="Naikkan urutan di unit ini">↑</button>
+            <button type="button" class="btn btn-xs btn-outline btn-pm-dn" ${mIdx === members.length - 1 ? 'disabled' : ''} title="Turunkan urutan di unit ini">↓</button>
+          </div>
+        `;
+
+        row.querySelector('.unit-member-select').addEventListener('change', (e) => {
+          const nextUnit = e.target.value;
+          const curInTarget = st.participants.filter(x => normKey(x.unitKerja) === normKey(nextUnit));
+          p.unitKerja = nextUnit;
+          p.orderInUnit = curInTarget.length;
+          normalizeGroupUnitOrders(st.participants);
+          renderGroupUnitModal();
+        });
+
+        row.querySelector('.btn-pm-up').onclick = () => {
+          if (mIdx === 0) return;
+          const prev = members[mIdx - 1];
+          const tmp = prev.orderInUnit;
+          prev.orderInUnit = p.orderInUnit;
+          p.orderInUnit = tmp;
+          normalizeGroupUnitOrders(st.participants);
+          renderGroupUnitModal();
+        };
+
+        row.querySelector('.btn-pm-dn').onclick = () => {
+          if (mIdx >= members.length - 1) return;
+          const next = members[mIdx + 1];
+          const tmp = next.orderInUnit;
+          next.orderInUnit = p.orderInUnit;
+          p.orderInUnit = tmp;
+          normalizeGroupUnitOrders(st.participants);
+          renderGroupUnitModal();
+        };
+
+        listBox.appendChild(row);
+      });
+    }
+    container.appendChild(panel);
+  };
+
+  st.unitOrder.forEach(uName => renderPanel(uName, false));
+  renderPanel('', true);
+
+  const assignedCount = st.participants.filter(p => !!p.unitKerja).length;
+  const infoEl = document.getElementById('grp-unit-summary-info');
+  if (infoEl) {
+    infoEl.textContent = `${assignedCount} dari ${st.participants.length} peserta sudah memiliki Unit Kerja (${st.unitOrder.length} Unit Kerja)`;
+  }
+}
+
+async function saveGroupUnitPesertaModal() {
+  const st = STATE.groupUnitModalState;
+  if (!st) return;
+
+  normalizeGroupUnitOrders(st.participants);
+  const assignments = [];
+  st.unitOrder.forEach(uName => {
+    const members = st.participants
+      .filter(p => normKey(p.unitKerja) === normKey(uName))
+      .sort((a, b) => a.orderInUnit - b.orderInUnit);
+    members.forEach((p, idx) => {
+      assignments.push({ nama: p.nama, unitKerja: uName, order: idx });
+    });
+  });
+  st.participants
+    .filter(p => !p.unitKerja)
+    .sort((a, b) => a.orderInUnit - b.orderInUnit)
+    .forEach((p, idx) => {
+      assignments.push({ nama: p.nama, unitKerja: '', order: idx });
+    });
+
+  setLoading(true, 'Menyimpan Unit Kerja & Urutan Peserta...');
+  try {
+    const res = await apiCall('updateGroupParticipantUnits', {
+      id: st.groupId,
+      participantUnitConfig: {
+        unitOrder: st.unitOrder,
+        assignments
+      }
+    });
+    closeGroupUnitPesertaModal();
+    showToast(res.message || 'Unit kerja peserta berhasil disimpan.', 'success');
+    await loadGroupsList(true);
+  } catch (err) {} finally {
+    setLoading(false);
+  }
+}
+
+// ==================== REKAP MULTI-KELOMPOK (CLUSTERING, UNIT KERJA & URUTAN) ====================
+function resolveUnitInfoForNameVariants(rawNames, selectedGroupsData) {
+  const candidates = Array.isArray(rawNames) ? rawNames.filter(Boolean) : [];
+  if (!candidates.length) return { unitKerja: '', orderInUnit: 999999, sourceRank: 999999 };
+
+  // 1. Cari di kelompok yang sedang dicentang terlebih dahulu (prioritas sesuai urutan kelompok)
+  for (let gi = 0; gi < selectedGroupsData.length; gi++) {
+    const cfg = selectedGroupsData[gi].participantUnitConfig;
+    if (!cfg || !Array.isArray(cfg.assignments) || !cfg.assignments.length) continue;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const hit = findUnitAssignmentForName(candidates[ci], cfg);
+      if (hit && hit.unitKerja) {
+        return {
+          unitKerja: String(hit.unitKerja).replace(/\s+/g, ' ').trim(),
+          orderInUnit: Number.isFinite(Number(hit.order)) ? Number(hit.order) : 999999,
+          sourceRank: gi
+        };
+      }
+    }
+  }
+
+  // 2. Fallback pintar: cari di kelompok lain pada tahun yang sama jika belum diatur di kelompok terpilih
+  const selectedIds = new Set(selectedGroupsData.map(g => g.groupId).filter(Boolean));
+  const otherGroups = (STATE.groupsCache || []).filter(g =>
+    !selectedIds.has(g.id) && g.participantUnitConfig && Array.isArray(g.participantUnitConfig.assignments)
+  );
+  for (let oi = 0; oi < otherGroups.length; oi++) {
+    const cfg = otherGroups[oi].participantUnitConfig;
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const hit = findUnitAssignmentForName(candidates[ci], cfg);
+      if (hit && hit.unitKerja) {
+        return {
+          unitKerja: String(hit.unitKerja).replace(/\s+/g, ' ').trim(),
+          orderInUnit: Number.isFinite(Number(hit.order)) ? Number(hit.order) : 999999,
+          sourceRank: selectedGroupsData.length + oi
+        };
+      }
+    }
+  }
+
+  return { unitKerja: '', orderInUnit: 999999, sourceRank: 999999 };
+}
+
 function buildRekapNameClusters(groupsData) {
   const variantMap = new Map();
   groupsData.forEach((g, gIdx) => {
@@ -9715,6 +10147,36 @@ function buildRekapNameClusters(groupsData) {
   return clusters;
 }
 
+function buildCombinedRekapUnitOrder(groupsData, clusters) {
+  const unitOrder = [];
+  const seen = new Set();
+  const addU = (u) => {
+    const clean = String(u || '').replace(/\s+/g, ' ').trim();
+    const k = normKey(clean);
+    if (!k || seen.has(k)) return;
+    seen.add(k);
+    unitOrder.push(clean);
+  };
+
+  // Urutan unit dari kelompok-kelompok yang dicentang
+  groupsData.forEach(g => {
+    const cfg = g.participantUnitConfig;
+    if (cfg && Array.isArray(cfg.unitOrder)) cfg.unitOrder.forEach(addU);
+  });
+
+  // Tambahkan unit yang muncul pada peserta (termasuk fallback dari kelompok lain)
+  clusters.forEach(cl => {
+    const info = resolveUnitInfoForNameVariants(cl.variants.map(v => v.rawName), groupsData);
+    if (info.unitKerja) addU(info.unitKerja);
+    cl.variants.forEach(v => {
+      const vInfo = resolveUnitInfoForNameVariants([v.rawName], groupsData);
+      if (vInfo.unitKerja) addU(vInfo.unitKerja);
+    });
+  });
+
+  return unitOrder;
+}
+
 function openMultiGroupRekapModal(preferredFormat = 'excel') {
   const allGroups = buildReportGroupsSummary();
   const checkedGroups = allGroups.filter(g => STATE.selectedReportGroupKeys.has(g.key));
@@ -9740,6 +10202,7 @@ function openMultiGroupRekapModal(preferredFormat = 'excel') {
       title: g.judulSk || g.nomorSk || '(Tanpa Judul Kelompok)',
       nomorSk: g.nomorSk || '-',
       reportCount: g.reports.length,
+      participantUnitConfig: g.participantUnitConfig || null,
       payrollRows,
       byExactName
     };
@@ -9750,10 +10213,13 @@ function openMultiGroupRekapModal(preferredFormat = 'excel') {
     return showToast('Belum ada data peserta pada kelompok yang dicentang.', 'warn');
   }
 
+  const unitOrder = buildCombinedRekapUnitOrder(groupsData, clusters);
+
   STATE.rekapModalState = {
     preferredFormat,
     groups: groupsData,
     clusters,
+    unitOrder,
     orderedRowIds: []
   };
 
@@ -9771,6 +10237,7 @@ function computeRekapRowsMap() {
   const st = STATE.rekapModalState;
   if (!st) return new Map();
   const map = new Map();
+  let origSeq = 0;
 
   st.clusters.forEach(cl => {
     if (cl.merge || cl.variants.length === 1) {
@@ -9786,13 +10253,18 @@ function computeRekapRowsMap() {
         totB += gb;
         return { kotor: gk, bersih: gb };
       });
+      const uInfo = resolveUnitInfoForNameVariants(cl.variants.map(v => v.rawName), st.groups);
       map.set(cl.id, {
         rowId: cl.id,
         name: cl.selectedName,
         perGroup,
         totalKotor: totK,
         totalBersih: totB,
-        mergedCount: cl.variants.length
+        mergedCount: cl.variants.length,
+        unitKerja: uInfo.unitKerja,
+        orderInUnit: uInfo.orderInUnit,
+        unitSourceRank: uInfo.sourceRank,
+        origIdx: origSeq++
       });
     } else {
       cl.variants.forEach((v, vi) => {
@@ -9806,13 +10278,18 @@ function computeRekapRowsMap() {
           totB += gb;
           return { kotor: gk, bersih: gb };
         });
+        const uInfo = resolveUnitInfoForNameVariants([v.rawName], st.groups);
         map.set(rid, {
           rowId: rid,
           name: v.rawName,
           perGroup,
           totalKotor: totK,
           totalBersih: totB,
-          mergedCount: 1
+          mergedCount: 1,
+          unitKerja: uInfo.unitKerja,
+          orderInUnit: uInfo.orderInUnit,
+          unitSourceRank: uInfo.sourceRank,
+          origIdx: origSeq++
         });
       });
     }
@@ -9851,6 +10328,7 @@ function renderRekapModalAll() {
 
   renderRekapDuplicatesSection();
   renderRekapGroupsOrder();
+  renderRekapUnitsOrder();
   renderRekapNamesOrder();
 }
 
@@ -9950,6 +10428,61 @@ function renderRekapGroupsOrder() {
   });
 }
 
+function renderRekapUnitsOrder() {
+  const st = STATE.rekapModalState;
+  const sec = document.getElementById('rekap-units-order-section');
+  const box = document.getElementById('rekap-units-order-list');
+  if (!st || !sec || !box) return;
+
+  const rowsMap = computeRekapRowsMap();
+  const activeUnits = (st.unitOrder || []).filter(u => {
+    const uk = normKey(u);
+    let hasMember = false;
+    rowsMap.forEach(r => { if (normKey(r.unitKerja) === uk) hasMember = true; });
+    return hasMember;
+  });
+
+  if (!activeUnits.length) {
+    sec.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  // Pastikan st.unitOrder hanya menjaga unit aktif di bagian atas
+  st.unitOrder = activeUnits;
+  sec.classList.remove('hidden');
+  box.innerHTML = '';
+
+  activeUnits.forEach((uName, uIdx) => {
+    let memberCnt = 0;
+    rowsMap.forEach(r => { if (normKey(r.unitKerja) === normKey(uName)) memberCnt++; });
+
+    const row = document.createElement('div');
+    row.className = 'rekap-order-item';
+    row.innerHTML = `
+      <div class="rekap-order-item-left">
+        <span class="rekap-order-num">${uIdx + 1}</span>
+        <div class="rekap-order-title">🏢 ${escapeHtml(uName)} <small class="muted">(${memberCnt} orang)</small></div>
+      </div>
+      <div class="inline-controls" style="gap:4px;">
+        <button type="button" class="btn btn-xs btn-outline btn-ru-up" ${uIdx === 0 ? 'disabled' : ''} title="Geser Unit ke Atas">↑</button>
+        <button type="button" class="btn btn-xs btn-outline btn-ru-dn" ${uIdx === activeUnits.length - 1 ? 'disabled' : ''} title="Geser Unit ke Bawah">↓</button>
+      </div>
+    `;
+    row.querySelector('.btn-ru-up').onclick = () => {
+      if (uIdx === 0) return;
+      [st.unitOrder[uIdx - 1], st.unitOrder[uIdx]] = [st.unitOrder[uIdx], st.unitOrder[uIdx - 1]];
+      renderRekapUnitsOrder();
+    };
+    row.querySelector('.btn-ru-dn').onclick = () => {
+      if (uIdx >= st.unitOrder.length - 1) return;
+      [st.unitOrder[uIdx + 1], st.unitOrder[uIdx]] = [st.unitOrder[uIdx], st.unitOrder[uIdx + 1]];
+      renderRekapUnitsOrder();
+    };
+    box.appendChild(row);
+  });
+}
+
 function renderRekapNamesOrder() {
   const st = STATE.rekapModalState;
   const box = document.getElementById('rekap-names-order-list');
@@ -9972,10 +10505,11 @@ function renderRekapNamesOrder() {
     const item = document.createElement('div');
     item.className = 'rekap-order-item';
     const mergeTag = r.mergedCount > 1 ? ` <span class="badge badge-green" style="font-size:10px;">Gabungan ${r.mergedCount}</span>` : '';
+    const unitTag = r.unitKerja ? `<span class="rekap-unit-tag" title="Hanya tampilan panduan urutan, tidak tercetak">🏢 ${escapeHtml(r.unitKerja)}</span>` : '';
     item.innerHTML = `
       <div class="rekap-order-item-left">
         <span class="rekap-order-num">${idx + 1}</span>
-        <div class="rekap-order-title">${escapeHtml(r.name)}${mergeTag}</div>
+        <div class="rekap-order-title">${escapeHtml(r.name)}${mergeTag}${unitTag}</div>
       </div>
       <div class="inline-controls" style="gap:8px;">
         <span class="rekap-order-meta">Kotor: <b>Rp ${formatRupiah(r.totalKotor)}</b> • Bersih: <b>Rp ${formatRupiah(r.totalBersih)}</b></span>
@@ -10015,10 +10549,30 @@ function sortRekapNames(mode) {
       const ra = rowsMap.get(a), rb = rowsMap.get(b);
       return Number(rb ? rb.totalBersih : 0) - Number(ra ? ra.totalBersih : 0);
     });
+  } else if (mode === 'unit') {
+    const unitIdxMap = new Map();
+    (st.unitOrder || []).forEach((u, i) => unitIdxMap.set(normKey(u), i));
+    const hasAnyUnit = Array.from(rowsMap.values()).some(r => !!r.unitKerja);
+    if (!hasAnyUnit) {
+      return showToast('Belum ada peserta yang diatur Unit Kerjanya. Atur lewat tombol "🏢 Unit Peserta" di kelompok terlebih dahulu.', 'warn');
+    }
+    st.orderedRowIds.sort((a, b) => {
+      const ra = rowsMap.get(a), rb = rowsMap.get(b);
+      const ua = (ra && ra.unitKerja && unitIdxMap.has(normKey(ra.unitKerja))) ? unitIdxMap.get(normKey(ra.unitKerja)) : 999999;
+      const ub = (rb && rb.unitKerja && unitIdxMap.has(normKey(rb.unitKerja))) ? unitIdxMap.get(normKey(rb.unitKerja)) : 999999;
+      if (ua !== ub) return ua - ub;
+      const oa = ra ? Number(ra.orderInUnit) : 999999;
+      const ob = rb ? Number(rb.orderInUnit) : 999999;
+      if (oa !== ob) return oa - ob;
+      const sa = ra ? Number(ra.unitSourceRank) : 999999;
+      const sb = rb ? Number(rb.unitSourceRank) : 999999;
+      if (sa !== sb) return sa - sb;
+      return (ra ? ra.origIdx : 0) - (rb ? rb.origIdx : 0);
+    });
+    showToast('Daftar nama diurutkan berdasarkan Unit Kerja & urutan nama di tiap unit. Anda tetap dapat menggeser ↑↓ per peserta.', 'success');
   }
   renderRekapNamesOrder();
 }
-
 function colNumToExcelLetter(colNum) {
   let s = '';
   let n = colNum;
@@ -10421,7 +10975,8 @@ BUKA_KUNCI_KELOMPOK: { label: 'Buka Kunci Kelompok', badge: 'badge-blue', cat: '
   UBAH_LOGO: { label: 'Ubah Logo Cover', badge: 'badge-blue', cat: 'ADMIN' },
   BERSIHKAN_LOG: { label: 'Bersihkan Log', badge: 'badge-red', cat: 'ADMIN' },
   STATUS_PENCAIRAN_KELOMPOK: { label: 'Status Pencairan Kelompok', badge: 'badge-green', cat: 'KELOMPOK' },
-  STATUS_PENCAIRAN_LAPORAN: { label: 'Status Pencairan Kegiatan', badge: 'badge-green', cat: 'LAPORAN' }
+  STATUS_PENCAIRAN_LAPORAN: { label: 'Status Pencairan Kegiatan', badge: 'badge-green', cat: 'LAPORAN' },
+  EDIT_UNIT_PESERTA_KELOMPOK: { label: 'Edit Unit Peserta Kelompok', badge: 'badge-blue', cat: 'KELOMPOK' }
 };
 function getLogActionInfo(actionCode) {
   return LOG_ACTION_META[actionCode] || { label: actionCode || '-', badge: 'badge-blue', cat: 'ADMIN' };
@@ -11204,6 +11759,18 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-rekap-sort-az').addEventListener('click', () => sortRekapNames('az'));
   document.getElementById('btn-rekap-sort-total').addEventListener('click', () => sortRekapNames('total'));
   document.getElementById('btn-rekap-sort-orig').addEventListener('click', () => sortRekapNames('orig'));
+   document.getElementById('btn-rekap-sort-unit').addEventListener('click', () => sortRekapNames('unit'));
+  document.getElementById('btn-rekap-apply-unit-order').addEventListener('click', () => sortRekapNames('unit'));
+
+  // Modal Edit Unit Kerja & Urutan Peserta per Kelompok
+  document.getElementById('btn-close-grp-unit-modal').addEventListener('click', closeGroupUnitPesertaModal);
+  document.getElementById('btn-cancel-grp-unit-modal').addEventListener('click', closeGroupUnitPesertaModal);
+  document.getElementById('btn-grp-unit-add').addEventListener('click', addUnitToGroupUnitModal);
+  document.getElementById('grp-unit-new-name').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); addUnitToGroupUnitModal(); }
+  });
+  document.getElementById('btn-grp-unit-autofill').addEventListener('click', autoFillUnitsFromOtherGroups);
+  document.getElementById('btn-save-grp-unit-modal').addEventListener('click', saveGroupUnitPesertaModal);
   document.getElementById('btn-rekap-export-excel').addEventListener('click', () => executeMultiGroupRekapExport('excel'));
   document.getElementById('btn-rekap-export-pdf').addEventListener('click', () => executeMultiGroupRekapExport('pdf'));
    document.getElementById('btn-bulk-disbursement').addEventListener('click', openBulkReportDisbursementModal); document.getElementById('btn-close-disb-modal').addEventListener('click', closeDisbursementModal); document.getElementById('btn-cancel-disb-modal').addEventListener('click', closeDisbursementModal); document.getElementById('btn-save-disb-modal').addEventListener('click', saveDisbursementModal); document.getElementById('btn-clear-disb-status').addEventListener('click', () => { document.getElementById('disb-check-yes').checked = false; document.getElementById('disb-check-no').checked = false; document.getElementById('disb-note').value = ''; syncDisbursementModalUI(); }); document.getElementById('disb-check-yes').addEventListener('change', (e) => { if (e.target.checked) document.getElementById('disb-check-no').checked = false; syncDisbursementModalUI(); if (e.target.checked) document.getElementById('disb-note').focus(); });
