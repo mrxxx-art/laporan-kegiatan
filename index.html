@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=5.4">
+  <link rel="stylesheet" href="styles.css?v=5.5">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -232,21 +232,25 @@
                   <table class="data-table compact-table">
                     <thead>
                       <tr>
-                        <th style="width:40px">No</th>
+                        <th style="width:58px" class="center">No</th>
                         <th>Nama Peserta</th>
                         <th>Jabatan</th>
                         <th>Golongan (mis: IV/a)</th>
                         <th>Pangkat (Otomatis)</th>
                         <th style="width:130px">Satuan (Rp)</th>
                         <th style="width:70px">Pajak</th>
-                        <th style="width:44px"></th>
+                        <th style="width:108px" class="center">Urut / Hapus</th>
                       </tr>
                     </thead>
                     <tbody id="grp-peserta-tbody"></tbody>
                   </table>
                 </div>
-              </div>
-
+                <div id="grp-sync-peserta-order-wrap" class="hidden" style="margin-top:8px;">
+                  <label class="group-check-label" style="font-size:12.5px;">
+                    <input type="checkbox" id="grp-sync-peserta-order" class="bulk-checkbox" checked>
+                    <span>Terapkan perubahan urutan peserta ini ke seluruh kegiatan yang sudah ada dalam kelompok ini</span>
+                  </label>
+                </div>
               <!-- Pengaturan Berbagi Khusus Admin -->
               <div class="sub-block admin-only hidden" id="grp-share-panel">
                 <div class="share-box">
@@ -922,7 +926,7 @@
       </div>
 
       <div class="move-info-note" style="margin-bottom:10px;">
-        ℹ️ <b>Cara Pakai:</b> Isi jumlah kegiatan yang diinginkan per orang pada kolom <b>Target Keg.</b> lalu klik <b>🎲 Generate Kegiatan Acak</b> agar sistem otomatis mengacak &amp; membagi rata jumlah peserta tiap kegiatan. Anda tetap bisa mengubah centang secara manual kapan saja sebelum menyimpan.
+        ℹ️ <b>Cara Pakai:</b> Gunakan tombol <b>↑ / ↓</b> di samping nama untuk mengubah urutan peserta (otomatis tersimpan ke master kelompok &amp; seluruh kegiatan). Isi jumlah kegiatan pada kolom <b>Target Keg.</b> lalu klik <b>🎲 Generate Kegiatan Acak</b> untuk membagi rata peserta tiap kegiatan.
       </div>
 
       <details class="matrix-legend" id="matrix-activities-legend">
@@ -1254,6 +1258,6 @@
       </div>
     </div>
   </div>
-  <script src="app.js?v=4.27" defer></script>
+  <script src="app.js?v=4.28" defer></script>
 </body>
 </html>
