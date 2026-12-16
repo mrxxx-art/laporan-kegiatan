@@ -5922,11 +5922,17 @@ function renderReportGroupDetail(g) {
   const unitTxt = (STATE.user && STATE.user.role === 'admin' && g.unitKerja) ? ` • 🏢 ${escapeHtml(g.unitKerja)}` : '';
   document.getElementById('detail-grp-meta').innerHTML =
     `📜 SK: ${escapeHtml(g.nomorSk || '-')} (${escapeHtml(formatTanggalIndo(g.tanggalSk, false) || '-')})${unitTxt}`;
+  const disbPill = g.disbursementStatus === 'dicairkan'
+    ? `<div class="gdb-pill" style="background:rgba(22,163,74,.35);border-color:#86efac;">✅ <b>Sudah Dicairkan</b>${g.disbursementNote ? ' — ' + escapeHtml(g.disbursementNote) : ''}</div>`
+    : (g.disbursementStatus === 'tidak_dicairkan'
+      ? `<div class="gdb-pill" style="background:rgba(220,38,38,.35);border-color:#fca5a5;">❌ <b>Tidak Dicairkan</b>${g.disbursementNote ? ' — ' + escapeHtml(g.disbursementNote) : ''}</div>`
+      : '');
   document.getElementById('detail-grp-totals').innerHTML = `
     <div class="gdb-pill">📋 <b>${g.reports.length}</b> Kegiatan</div>
     <div class="gdb-pill">💵 Total Kotor: <b>Rp ${formatRupiah(g.totalKotor)}</b></div>
     <div class="gdb-pill">🧾 Total Pajak: <b>Rp ${formatRupiah(g.totalPajak)}</b></div>
     <div class="gdb-pill">✅ Total Bersih: <b>Rp ${formatRupiah(g.totalBersih)}</b></div>
+    ${disbPill}
   `;
 
    
@@ -9239,27 +9245,6 @@ function updateGroupRekapBar() {
     checkAll.indeterminate = checkedVisible > 0 && checkedVisible < visibleCbs.length;
   }
 }
-// Status Pencairan (Sudah Dicairkan / Tidak Dicairkan + Keterangan)
-  document.getElementById('btn-bulk-disbursement').addEventListener('click', openBulkReportDisbursementModal);
-  document.getElementById('btn-close-disb-modal').addEventListener('click', closeDisbursementModal);
-  document.getElementById('btn-cancel-disb-modal').addEventListener('click', closeDisbursementModal);
-  document.getElementById('btn-save-disb-modal').addEventListener('click', saveDisbursementModal);
-  document.getElementById('btn-clear-disb-status').addEventListener('click', () => {
-    document.getElementById('disb-check-yes').checked = false;
-    document.getElementById('disb-check-no').checked = false;
-    document.getElementById('disb-note').value = '';
-    syncDisbursementModalUI();
-  });
-  document.getElementById('disb-check-yes').addEventListener('change', (e) => {
-    if (e.target.checked) document.getElementById('disb-check-no').checked = false;
-    syncDisbursementModalUI();
-    if (e.target.checked) document.getElementById('disb-note').focus();
-  });
-  document.getElementById('disb-check-no').addEventListener('change', (e) => {
-    if (e.target.checked) document.getElementById('disb-check-yes').checked = false;
-    syncDisbursementModalUI();
-    if (e.target.checked) document.getElementById('disb-note').focus();
-  });
 
 function stripNameTitlesAndPunct(rawName) {
   let s = String(rawName || '').toLowerCase();
@@ -10348,11 +10333,10 @@ BUKA_KUNCI_KELOMPOK: { label: 'Buka Kunci Kelompok', badge: 'badge-blue', cat: '
   RESET_PASSWORD: { label: 'Reset Password', badge: 'badge-warn', cat: 'ADMIN' },
   UBAH_STATUS_USER: { label: 'Ubah Status Akun', badge: 'badge-warn', cat: 'ADMIN' },
   UBAH_LOGO: { label: 'Ubah Logo Cover', badge: 'badge-blue', cat: 'ADMIN' },
-  BERSIHKAN_LOG: { label: 'Bersihkan Log', badge: 'badge-red', cat: 'ADMIN' }
-   STATUS_PENCAIRAN_KELOMPOK: { label: 'Status Pencairan Kelompok', badge: 'badge-green', cat: 'KELOMPOK' },
-  STATUS_PENCAIRAN_LAPORAN: { label: 'Status Pencairan Kegiatan', badge: 'badge-green', cat: 'LAPORAN' },
+  BERSIHKAN_LOG: { label: 'Bersihkan Log', badge: 'badge-red', cat: 'ADMIN' },
+  STATUS_PENCAIRAN_KELOMPOK: { label: 'Status Pencairan Kelompok', badge: 'badge-green', cat: 'KELOMPOK' },
+  STATUS_PENCAIRAN_LAPORAN: { label: 'Status Pencairan Kegiatan', badge: 'badge-green', cat: 'LAPORAN' }
 };
-
 function getLogActionInfo(actionCode) {
   return LOG_ACTION_META[actionCode] || { label: actionCode || '-', badge: 'badge-blue', cat: 'ADMIN' };
 }
@@ -11136,7 +11120,13 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-rekap-sort-orig').addEventListener('click', () => sortRekapNames('orig'));
   document.getElementById('btn-rekap-export-excel').addEventListener('click', () => executeMultiGroupRekapExport('excel'));
   document.getElementById('btn-rekap-export-pdf').addEventListener('click', () => executeMultiGroupRekapExport('pdf'));
-  document.getElementById('btn-save-peserta-matrix').addEventListener('click', saveGroupParticipantsMatrix);
+   document.getElementById('btn-bulk-disbursement').addEventListener('click', openBulkReportDisbursementModal); document.getElementById('btn-close-disb-modal').addEventListener('click', closeDisbursementModal); document.getElementById('btn-cancel-disb-modal').addEventListener('click', closeDisbursementModal); document.getElementById('btn-save-disb-modal').addEventListener('click', saveDisbursementModal); document.getElementById('btn-clear-disb-status').addEventListener('click', () => { document.getElementById('disb-check-yes').checked = false; document.getElementById('disb-check-no').checked = false; document.getElementById('disb-note').value = ''; syncDisbursementModalUI(); }); document.getElementById('disb-check-yes').addEventListener('change', (e) => { if (e.target.checked) document.getElementById('disb-check-no').checked = false; syncDisbursementModalUI(); if (e.target.checked) document.getElementById('disb-note').focus(); });
+  document.getElementById('disb-check-no').addEventListener('change', (e) => {
+    if (e.target.checked) document.getElementById('disb-check-yes').checked = false;
+    syncDisbursementModalUI();
+    if (e.target.checked) document.getElementById('disb-note').focus();
+  });
+   document.getElementById('btn-save-peserta-matrix').addEventListener('click', saveGroupParticipantsMatrix);
 
    // Modal Kunci & Akses Edit Kegiatan
   document.getElementById('btn-close-lock-modal').addEventListener('click', closeReportLockModal);
