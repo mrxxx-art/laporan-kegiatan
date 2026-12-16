@@ -8884,10 +8884,10 @@ window.exportPayrollGroupDirect = async function (groupId, nomorSk, judulSk, for
     const refRep = reports.find(r => r.namaPpk || r.namaBendahara || r.tanggalSk) || reports[0];
     const rawTgl = (grpObj && grpObj.tanggalSk) || refRep.tanggalSk || '';
     const meta = {
-    judulTim: judulSk || (grpObj && grpObj.judulSk) || nomorSk || 'KELOMPOK KEGIATAN',
-    nomorSk: nomorSk || (grpObj && grpObj.nomorSk) || '-',
-    tanggalSk: formatTanggalIndo(rawTgl, false) || '-',
-    namaKegiatan: reports.length === 1 ? stripFormatMarkers(reports[0].judulLaporan || '') : '',
+      judulTim: judulSk || (grpObj && grpObj.judulSk) || nomorSk || 'KELOMPOK KEGIATAN',
+      nomorSk: nomorSk || (grpObj && grpObj.nomorSk) || '-',
+      tanggalSk: formatTanggalIndo(rawTgl, false) || '-',
+      namaKegiatan: '',
       namaPpk: (grpObj && grpObj.namaPpk) || refRep.namaPpk || '(Nama PPK)',
       nipPpk: (grpObj && grpObj.nipPpk) || refRep.nipPpk || '-',
       namaBendahara: (grpObj && grpObj.namaBendahara) || refRep.namaBendahara || '(Nama Bendahara)',
