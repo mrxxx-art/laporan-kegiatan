@@ -32,6 +32,7 @@ const STATE = {
   selectedReportIds: new Set(),
   selectedReportGroupKeys: new Set(),
   rekapModalState: null,
+   disbModalContext: null,
   backupSelectedIds: new Set(),
   moveTargetGroupId: '',
   editGroupReturnTo: null,
@@ -5608,6 +5609,10 @@ function buildReportGroupsSummary() {
        groupLocked: !!g.groupLocked,
       canModifyGroup: g.canModifyGroup !== false,
       canManageGroupLock: !!g.canManageGroupLock,
+       disbursementStatus: String(g.disbursementStatus || ''),
+      disbursementNote: String(g.disbursementNote || ''),
+      disbursementUpdatedAt: String(g.disbursementUpdatedAt || ''),
+      disbursementUpdatedByName: String(g.disbursementUpdatedByName || ''),
       masterPeserta: Array.isArray(g.peserta) ? g.peserta : [],
       reports: []
     };
@@ -5759,6 +5764,12 @@ function renderDaftarLaporanGroups() {
     const lockBadge = g.groupLocked ? `<span class="badge badge-warn">🔒 Dikunci</span>` : '';
     const orphanBadge = isOrphanGroup ? `<span class="badge badge-red">Kelompok Terhapus</span>` : '';
     const card = document.createElement('div');
+     let grpDisbHtml = '';
+    if (g.disbursementStatus === 'dicairkan') {
+      grpDisbHtml = `<div class="grp-disb-box grp-disb-yes"><b>✅ Sudah Dicairkan</b>${g.disbursementNote ? `<span class="grp-disb-note">Ket: ${escapeHtml(g.disbursementNote)}</span>` : ''}</div>`;
+    } else if (g.disbursementStatus === 'tidak_dicairkan') {
+      grpDisbHtml = `<div class="grp-disb-box grp-disb-no"><b>❌ Tidak Dicairkan</b>${g.disbursementNote ? `<span class="grp-disb-note">Ket: ${escapeHtml(g.disbursementNote)}</span>` : ''}</div>`;
+    }
     card.className = 'report-group-card'
       + (g.groupLocked ? ' group-card-locked' : '')
       + (isChecked ? ' group-card-selected' : '');
@@ -5789,6 +5800,7 @@ function renderDaftarLaporanGroups() {
           <strong>Rp ${formatRupiah(g.totalBersih)}</strong>
         </div>
       </div>
+      ${grpDisbHtml}
       <div class="group-card-actions"></div>
     `;
 
@@ -5829,6 +5841,16 @@ function renderDaftarLaporanGroups() {
       bSyncSk.title = 'Sinkronkan Judul SK & Nomor SK kelompok ke seluruh kegiatan & Daftar Bayar';
       bSyncSk.onclick = () => window.syncGroupSkById(g.groupId);
       act.appendChild(bSyncSk);
+       const bDisb = document.createElement('button');
+      bDisb.type = 'button';
+      bDisb.className = g.disbursementStatus === 'dicairkan'
+        ? 'btn btn-success btn-xs'
+        : (g.disbursementStatus === 'tidak_dicairkan' ? 'btn btn-danger btn-xs' : 'btn btn-outline btn-xs');
+      bDisb.textContent = g.disbursementStatus === 'dicairkan'
+        ? '✅ Dicairkan'
+        : (g.disbursementStatus === 'tidak_dicairkan' ? '❌ Tdk Cair' : '💸 Pencairan');
+      bDisb.onclick = () => openGroupDisbursementModal(g);
+      act.appendChild(bDisb);
     }
     if (g.canManageGroupLock && g.groupId) {
       const bLockGrp = document.createElement('button');
@@ -5954,6 +5976,22 @@ if (btnDetailLock) {
   }
 
   const btnDetailPeserta = document.getElementById('btn-detail-edit-peserta');
+   const btnDetailDisb = document.getElementById('btn-detail-disbursement');
+  if (btnDetailDisb) {
+    if (canModifyGroupObj(g)) {
+      btnDetailDisb.classList.remove('hidden');
+      btnDetailDisb.className = g.disbursementStatus === 'dicairkan'
+        ? 'btn btn-success btn-sm'
+        : (g.disbursementStatus === 'tidak_dicairkan' ? 'btn btn-danger btn-sm' : 'btn btn-outline btn-sm');
+      btnDetailDisb.textContent = g.disbursementStatus === 'dicairkan'
+        ? '✅ Sudah Dicairkan'
+        : (g.disbursementStatus === 'tidak_dicairkan' ? '❌ Tidak Dicairkan' : '💸 Status Pencairan');
+      btnDetailDisb.onclick = () => openGroupDisbursementModal(g);
+    } else {
+      btnDetailDisb.classList.add('hidden');
+      btnDetailDisb.onclick = null;
+    }
+  }
   if (btnDetailPeserta) {
     if (canModifyGroupObj(g) && g.reports.length > 0) {
       btnDetailPeserta.classList.remove('hidden');
@@ -6026,6 +6064,14 @@ function renderReportsTable(sourceList = null) {
     const lapPrintHtml = formatPrintSummaryHtml('Laporan', '📄', r.printLaporan);
     const hadirHtml = formatPrintSummaryHtml('Daftar Hadir', '📋', r.printHadir);
     const bayarHtml = formatPrintSummaryHtml('Daftar Bayar', '💰', r.printBayar);
+     let disbHtml = '';
+    if (r.disbursementStatus === 'dicairkan') {
+      const metaDisb = [r.disbursementUpdatedByName, r.disbursementUpdatedAt ? formatDateTimeIndo(r.disbursementUpdatedAt) : ''].filter(Boolean).join(' • ');
+      disbHtml = `<div class="ket-item ket-cair-yes">✅ <b>Sudah Dicairkan</b>${r.disbursementNote ? `<span class="ket-who">Ket: ${escapeHtml(r.disbursementNote)}</span>` : ''}${metaDisb ? `<span class="ket-who">${escapeHtml(metaDisb)}</span>` : ''}</div>`;
+    } else if (r.disbursementStatus === 'tidak_dicairkan') {
+      const metaDisb = [r.disbursementUpdatedByName, r.disbursementUpdatedAt ? formatDateTimeIndo(r.disbursementUpdatedAt) : ''].filter(Boolean).join(' • ');
+      disbHtml = `<div class="ket-item ket-cair-no">❌ <b>Tidak Dicairkan</b>${r.disbursementNote ? `<span class="ket-who">Ket: ${escapeHtml(r.disbursementNote)}</span>` : ''}${metaDisb ? `<span class="ket-who">${escapeHtml(metaDisb)}</span>` : ''}</div>`;
+    }
     const lockInfoHtml = r.editLocked
       ? `<div class="ket-item ket-lock">🔒 Edit dikunci${(r.editAllowedNames && r.editAllowedNames.length) ? `<span class="ket-who">Akses: ${escapeHtml(r.editAllowedNames.join(', '))}</span>` : ''}</div>`
       : '';
@@ -6043,6 +6089,13 @@ function renderReportsTable(sourceList = null) {
     if (canEdit) {
       aksiHtml += `<button type="button" class="btn btn-xs btn-outline" onclick="editReportById('${r.id}')">Edit</button>`;
       aksiHtml += `<button type="button" class="btn btn-xs btn-del" onclick="deleteReportById('${r.id}')">Hapus</button>`;
+       const disbBtnCls = r.disbursementStatus === 'dicairkan'
+        ? 'btn-success'
+        : (r.disbursementStatus === 'tidak_dicairkan' ? 'btn-danger' : 'btn-outline');
+      const disbBtnTxt = r.disbursementStatus === 'dicairkan'
+        ? '✅ Dicairkan'
+        : (r.disbursementStatus === 'tidak_dicairkan' ? '❌ Tdk Cair' : '💸 Pencairan');
+      aksiHtml += `<button type="button" class="btn btn-xs ${disbBtnCls}" onclick="openReportDisbursementModal('${r.id}')">${disbBtnTxt}</button>`;
     } else if (r.groupLocked || r.editLocked) {
       aksiHtml += `<span class="badge badge-warn">🔒 Terkunci</span>`;
     } else {
@@ -6069,6 +6122,7 @@ function renderReportsTable(sourceList = null) {
       </td>
       <td>
         <div class="ket-stack">
+        ${disbHtml}
           ${lampHtml}
           ${lapPrintHtml}
           ${hadirHtml}
@@ -6140,6 +6194,8 @@ function updateBulkActionBar() {
   if (removeSkBtn) removeSkBtn.classList.toggle('hidden', editableCount === 0);
   if (moveBtn) moveBtn.classList.toggle('hidden', editableCount === 0);
   if (delBtn) delBtn.classList.toggle('hidden', editableCount === 0);
+   const disbBulkBtn = document.getElementById('btn-bulk-disbursement');
+   if (disbBulkBtn) disbBulkBtn.classList.toggle('hidden', editableCount === 0);
   if (lockBtn) lockBtn.classList.toggle('hidden', manageableCount === 0);
   if (shareBtn) shareBtn.classList.toggle('hidden', manageableCount === 0);
 
@@ -9183,39 +9239,69 @@ function updateGroupRekapBar() {
     checkAll.indeterminate = checkedVisible > 0 && checkedVisible < visibleCbs.length;
   }
 }
+// Status Pencairan (Sudah Dicairkan / Tidak Dicairkan + Keterangan)
+  document.getElementById('btn-bulk-disbursement').addEventListener('click', openBulkReportDisbursementModal);
+  document.getElementById('btn-close-disb-modal').addEventListener('click', closeDisbursementModal);
+  document.getElementById('btn-cancel-disb-modal').addEventListener('click', closeDisbursementModal);
+  document.getElementById('btn-save-disb-modal').addEventListener('click', saveDisbursementModal);
+  document.getElementById('btn-clear-disb-status').addEventListener('click', () => {
+    document.getElementById('disb-check-yes').checked = false;
+    document.getElementById('disb-check-no').checked = false;
+    document.getElementById('disb-note').value = '';
+    syncDisbursementModalUI();
+  });
+  document.getElementById('disb-check-yes').addEventListener('change', (e) => {
+    if (e.target.checked) document.getElementById('disb-check-no').checked = false;
+    syncDisbursementModalUI();
+    if (e.target.checked) document.getElementById('disb-note').focus();
+  });
+  document.getElementById('disb-check-no').addEventListener('change', (e) => {
+    if (e.target.checked) document.getElementById('disb-check-yes').checked = false;
+    syncDisbursementModalUI();
+    if (e.target.checked) document.getElementById('disb-note').focus();
+  });
 
 function stripNameTitlesAndPunct(rawName) {
   let s = String(rawName || '').toLowerCase();
-  // Pisahkan gelar setelah koma (jika bukan satu-satunya teks)
   const commaParts = s.split(',');
   if (commaParts.length > 1 && commaParts[0].trim().length >= 3) {
     s = commaParts[0];
   }
+  // Hapus gelar depan (Prof., Dr., Ir., Drs., Dra., H., Hj., dll.)
+  s = s.replace(/^(?:(?:prof|drs|dra|drg|dr|ir|hj|h|kh|ns|apt)\.?\s+)+/i, ' ');
+  // Hapus gelar belakang bertitik tanpa koma (S.Pd., M.Pd., A.Md., S.Kom., dll.) tanpa menghapus inisial tengah seperti "M. G."
+  s = s.replace(/(?:\s+(?:s\.?\s*pd|s\.?\s*kom|s\.?\s*sos|s\.?\s*si|s\.?\s*ip|s\.?\s*pt|s\.?\s*pi|s\.?\s*km|s\.?\s*kep|s\.?\s*farm|s\.?\s*psi|s\.?\s*hum|s\.?\s*ag|s\.?\s*tr|s\.?\s*ak|s\.?\s*e|s\.?\s*t|s\.?\s*h|m\.?\s*pd|m\.?\s*si|m\.?\s*kom|m\.?\s*sc|m\.?\s*kes|m\.?\s*hum|m\.?\s*ak|m\.?\s*ba|m\.?\s*ed|m\.?\s*fil|m\.?\s*kep|m\.?\s*m|m\.?\s*t|m\.?\s*h|m\.?\s*a|ph\.?\s*d|a\.?\s*md|a\.?\s*m\.?\s*e|a\.?\s*m\.?\s*k|a\.?\s*m\.?\s*keb)\.?)+$/i, ' ');
   s = s.replace(/[.,()'"`\-_/]/g, ' ');
-  const titleWords = new Set([
-    'prof', 'dr', 'drs', 'dra', 'ir', 'hj', 'h', 'kh', 'ns', 'apt', 'drg',
-    'spd', 'skom', 'se', 'st', 'sh', 'ssos', 'ssi', 'sip', 'spt', 'spi', 'skm',
-    'skep', 'sfarm', 'spsi', 'shum', 'sag', 'str', 'ss', 'sak', 'si',
-    'mpd', 'msi', 'mm', 'mt', 'mh', 'mkom', 'msc', 'mkes', 'ma', 'mhum', 'mak', 'mba', 'med', 'mfil',
-    'phd', 'amd', 'ame', 'amk', 'amkeb', 'mkep', 'mgr'
-  ]);
-  const tokens = s.split(/\s+/).filter(t => t && !titleWords.has(t));
-  return tokens.join(' ').trim();
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 function phoneticFoldIndo(str) {
   return String(str || '')
     .toLowerCase()
-    .replace(/ck/g, 'k')
-    .replace(/ch/g, 'c')
     .replace(/ph/g, 'f')
-    .replace(/oe/g, 'u')
+    .replace(/ck/g, 'k')
+    .replace(/ch/g, 'k')
+    .replace(/c(?=[aoukrlts\s]|$)/g, 'k')
+    .replace(/v/g, 'f')
+    .replace(/z/g, 's')
     .replace(/dj/g, 'j')
     .replace(/tj/g, 'c')
+    .replace(/oe/g, 'u')
+    .replace(/ie/g, 'i')
+    .replace(/ei/g, 'i')
+    .replace(/ae/g, 'e')
+    .replace(/\by(?=[aeiou])/g, 'j')
+    .replace(/y/g, 'i')
     .replace(/([a-z])h/g, '$1')
     .replace(/([a-z])\1+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+function consonantSkeleton(str) {
+  const p = phoneticFoldIndo(str);
+  if (!p) return '';
+  return p[0] + p.slice(1).replace(/[aeiou]/g, '');
 }
 
 function levenshteinDistance(a, b) {
@@ -9243,16 +9329,36 @@ function stringSimilarity(a, b) {
   return 1 - (levenshteinDistance(s, t) / maxLen);
 }
 
-function areTokensSimilar(t1, t2, allowPrefix = false) {
+function areTokensSimilar(t1, t2, allowNickname = false) {
   if (!t1 || !t2) return false;
   if (t1 === t2) return true;
   const p1 = phoneticFoldIndo(t1);
   const p2 = phoneticFoldIndo(t2);
   if (p1 && p1 === p2) return true;
-  const minLen = Math.min(t1.length, t2.length);
+
+  const minLen = Math.min(p1.length, p2.length);
   if (minLen >= 4) {
     if (stringSimilarity(t1, t2) >= 0.78 || stringSimilarity(p1, p2) >= 0.80) return true;
-    if (allowPrefix && (p1.startsWith(p2) || p2.startsWith(p1))) return true;
+  }
+
+  if (allowNickname) {
+    // 1. Inisial 1 huruf (mis: S. <-> Stifani)
+    if (p1.length === 1 && p2.length >= 2 && p2.startsWith(p1)) return true;
+    if (p2.length === 1 && p1.length >= 2 && p1.startsWith(p2)) return true;
+    // 2. Awalan fonetik >= 3 huruf (mis: Stief->stif <-> Stifani, Erik <-> Ericson, Chris->kris <-> Kristian)
+    if (minLen >= 3 && (p1.startsWith(p2) || p2.startsWith(p1))) return true;
+    // 3. Panggilan potongan tengah/belakang >= 4 huruf (mis: Fani <-> Stifani, Vanny->fani <-> Stevani)
+    if (minLen >= 4 && (p1.includes(p2) || p2.includes(p1))) return true;
+    // 4. Kerangka konsonan >= 3 huruf dengan huruf awal sama (mis: Stev->stf <-> Stifani->stfn)
+    const c1 = consonantSkeleton(t1);
+    const c2 = consonantSkeleton(t2);
+    if (Math.min(c1.length, c2.length) >= 3 && c1[0] === c2[0] && (c1.startsWith(c2) || c2.startsWith(c1))) {
+      return true;
+    }
+    // 5. Kemiripan fonetik >= 68% dengan 2 huruf awal sama saat marga/nama belakang sudah cocok
+    if (minLen >= 4 && p1.slice(0, 2) === p2.slice(0, 2) && stringSimilarity(p1, p2) >= 0.68) {
+      return true;
+    }
   }
   return false;
 }
@@ -9267,38 +9373,65 @@ function areNamesSimilar(rawA, rawB) {
   const phB = phoneticFoldIndo(baseB);
   if (phA && phA === phB) return true;
 
-  const minChars = Math.min(baseA.length, baseB.length);
-  if (minChars >= 5 && Math.max(stringSimilarity(baseA, baseB), stringSimilarity(phA, phB)) >= 0.76) {
-    return true;
-  }
-
-  const toksA = baseA.split(' ').filter(t => t.length >= 2);
-  const toksB = baseB.split(' ').filter(t => t.length >= 2);
+  const allA = baseA.split(' ').filter(Boolean);
+  const allB = baseB.split(' ').filter(Boolean);
+  const toksA = allA.filter(t => t.length >= 2);
+  const toksB = allB.filter(t => t.length >= 2);
   if (!toksA.length || !toksB.length) return false;
+
+  // Sama-sama hanya 1 kata bermakna
+  if (toksA.length === 1 && toksB.length === 1) {
+    if (allA.length === 1 && allB.length === 1) {
+      return areTokensSimilar(toksA[0], toksB[0], true);
+    }
+    if (allA.length >= 2 && allB.length >= 2) {
+      return areTokensSimilar(allA[allA.length - 1], allB[allB.length - 1], false)
+        && areTokensSimilar(allA[0], allB[0], true);
+    }
+    return false;
+  }
 
   const shorter = toksA.length <= toksB.length ? toksA : toksB;
   const longer = toksA.length <= toksB.length ? toksB : toksA;
 
+  // Kasus 1: Salah satu 1 kata bermakna (termasuk pola inisial "S. Makarawung" vs "Stifani M. G. Makarawung")
   if (shorter.length === 1 && longer.length >= 2) {
+    const shAll = toksA.length <= toksB.length ? allA : allB;
+    const lgAll = toksA.length <= toksB.length ? allB : allA;
+    if (shAll.length >= 2 && shAll[0].length === 1) {
+      return areTokensSimilar(shAll[shAll.length - 1], lgAll[lgAll.length - 1], false)
+        && areTokensSimilar(shAll[0], lgAll[0], true);
+    }
     const single = shorter[0];
     if (single.length >= 4) {
-      const lastLong = longer[longer.length - 1];
-      const firstLong = longer[0];
-      if (areTokensSimilar(single, lastLong, false) || areTokensSimilar(single, firstLong, false)) {
+      if (areTokensSimilar(single, longer[longer.length - 1], false) || areTokensSimilar(single, longer[0], false)) {
         return true;
       }
     }
     return false;
   }
 
+  // Kasus 2: Keduanya >= 2 kata bermakna
   if (shorter.length >= 2) {
+    const lastMatch = areTokensSimilar(toksA[toksA.length - 1], toksB[toksB.length - 1], false);
+    if (lastMatch) {
+      if (areTokensSimilar(toksA[0], toksB[0], true)) return true;
+      // Panggilan memakai nama tengah + marga sama (mis: "Vikhtor Otay" vs "Donny Vikhtor Laurens Otay")
+      for (let i = 0; i < longer.length - 1; i++) {
+        if (areTokensSimilar(shorter[0], longer[i], true)) return true;
+      }
+      for (let i = 0; i < shorter.length - 1; i++) {
+        if (areTokensSimilar(longer[0], shorter[i], true)) return true;
+      }
+    }
+
+    // Subset penuh semua kata dari nama lebih pendek
     const used = new Set();
     let matchedCount = 0;
     shorter.forEach((st, idx) => {
-      const isFirstWord = idx === 0;
       for (let j = 0; j < longer.length; j++) {
         if (used.has(j)) continue;
-        if (areTokensSimilar(st, longer[j], isFirstWord && j === 0)) {
+        if (areTokensSimilar(st, longer[j], idx === 0 && j === 0)) {
           used.add(j);
           matchedCount++;
           break;
@@ -9307,20 +9440,144 @@ function areNamesSimilar(rawA, rawB) {
     });
     if (matchedCount === shorter.length) return true;
 
-    const lastA = toksA[toksA.length - 1];
-    const lastB = toksB[toksB.length - 1];
-    if (areTokensSimilar(lastA, lastB, false)) {
-      const firstA = toksA[0];
-      const firstB = toksB[0];
-      if (areTokensSimilar(firstA, firstB, true) || stringSimilarity(phoneticFoldIndo(firstA), phoneticFoldIndo(firstB)) >= 0.65) {
-        return true;
-      }
+    // Nama tertulis tanpa spasi / gabung
+    const compactA = phA.replace(/\s+/g, '');
+    const compactB = phB.replace(/\s+/g, '');
+    if (Math.min(compactA.length, compactB.length) >= 8 && stringSimilarity(compactA, compactB) >= 0.88) {
+      if (areTokensSimilar(toksA[0], toksB[0], true)) return true;
     }
   }
 
   return false;
 }
 
+// ==================== MODAL STATUS PENCAIRAN (KELOMPOK & KEGIATAN) ====================
+function syncDisbursementModalUI() {
+  const cbYes = document.getElementById('disb-check-yes');
+  const cbNo = document.getElementById('disb-check-no');
+  const noteWrap = document.getElementById('disb-note-wrap');
+  const noteInp = document.getElementById('disb-note');
+  if (!cbYes || !cbNo || !noteWrap || !noteInp) return;
+
+  const hasStatus = cbYes.checked || cbNo.checked;
+  noteWrap.classList.toggle('hidden', !hasStatus);
+  if (cbYes.checked) {
+    noteInp.placeholder = 'Tulis keterangan pencairan (mis: Cair tgl 16 Des 2026 / No. SP2D / sudah ditransfer)...';
+  } else if (cbNo.checked) {
+    noteInp.placeholder = 'Tulis keterangan tidak dicairkan (mis: Anggaran dialihkan / kegiatan tidak dibayarkan)...';
+  }
+}
+
+function openGroupDisbursementModal(groupObj) {
+  if (!groupObj || !groupObj.groupId) return;
+  STATE.disbModalContext = {
+    mode: 'group',
+    groupId: groupObj.groupId,
+    title: groupObj.judulSk || groupObj.nomorSk || groupObj.groupId
+  };
+
+  document.getElementById('disb-modal-subtitle').textContent = `Kelompok: ${STATE.disbModalContext.title}`;
+  document.getElementById('disb-check-yes').checked = groupObj.disbursementStatus === 'dicairkan';
+  document.getElementById('disb-check-no').checked = groupObj.disbursementStatus === 'tidak_dicairkan';
+  document.getElementById('disb-note').value = groupObj.disbursementNote || '';
+  document.getElementById('disb-apply-all-wrap').classList.remove('hidden');
+  document.getElementById('disb-apply-all-reports').checked = true;
+  syncDisbursementModalUI();
+  document.getElementById('modal-disbursement').classList.remove('hidden');
+}
+
+window.openReportDisbursementModal = function (reportId) {
+  const rep = (STATE.reportsCache || []).find(r => r.id === reportId);
+  if (!rep || rep.canEdit === false) {
+    return showToast('Anda tidak memiliki izin mengubah status pencairan kegiatan ini.', 'warn');
+  }
+  STATE.disbModalContext = {
+    mode: 'reports',
+    ids: [rep.id],
+    title: rep.judulLaporan || rep.id
+  };
+
+  document.getElementById('disb-modal-subtitle').textContent = `Kegiatan: ${STATE.disbModalContext.title}`;
+  document.getElementById('disb-check-yes').checked = rep.disbursementStatus === 'dicairkan';
+  document.getElementById('disb-check-no').checked = rep.disbursementStatus === 'tidak_dicairkan';
+  document.getElementById('disb-note').value = rep.disbursementNote || '';
+  document.getElementById('disb-apply-all-wrap').classList.add('hidden');
+  document.getElementById('disb-apply-all-reports').checked = false;
+  syncDisbursementModalUI();
+  document.getElementById('modal-disbursement').classList.remove('hidden');
+};
+
+function openBulkReportDisbursementModal() {
+  const editableReps = Array.from(STATE.selectedReportIds)
+    .map(id => (STATE.reportsCache || []).find(r => r.id === id))
+    .filter(r => r && r.canEdit !== false);
+
+  if (!editableReps.length) {
+    return showToast('Pilih minimal 1 kegiatan yang dapat diubah terlebih dahulu.', 'warn');
+  }
+
+  STATE.disbModalContext = {
+    mode: 'reports',
+    ids: editableReps.map(r => r.id),
+    title: `${editableReps.length} kegiatan terpilih`
+  };
+
+  document.getElementById('disb-modal-subtitle').textContent = `Massal: ${editableReps.length} kegiatan terpilih`;
+  document.getElementById('disb-check-yes').checked = false;
+  document.getElementById('disb-check-no').checked = false;
+  document.getElementById('disb-note').value = '';
+  document.getElementById('disb-apply-all-wrap').classList.add('hidden');
+  document.getElementById('disb-apply-all-reports').checked = false;
+  syncDisbursementModalUI();
+  document.getElementById('modal-disbursement').classList.remove('hidden');
+}
+
+function closeDisbursementModal() {
+  document.getElementById('modal-disbursement').classList.add('hidden');
+  STATE.disbModalContext = null;
+}
+
+async function saveDisbursementModal() {
+  const ctx = STATE.disbModalContext;
+  if (!ctx) return;
+
+  const isYes = !!document.getElementById('disb-check-yes').checked;
+  const isNo = !!document.getElementById('disb-check-no').checked;
+  const status = isYes ? 'dicairkan' : (isNo ? 'tidak_dicairkan' : '');
+  const note = status ? document.getElementById('disb-note').value.trim() : '';
+
+  if (status && !note) {
+    document.getElementById('disb-note').focus();
+    return showToast('Isi Keterangan terlebih dahulu untuk status yang dicentang.', 'warn');
+  }
+
+  setLoading(true, 'Menyimpan status pencairan...');
+  try {
+    if (ctx.mode === 'group') {
+      const applyToReports = !!document.getElementById('disb-apply-all-reports').checked;
+      const res = await apiCall('updateGroupDisbursement', {
+        id: ctx.groupId,
+        status,
+        note,
+        applyToReports
+      });
+      closeDisbursementModal();
+      showToast(res.message || 'Status pencairan kelompok berhasil disimpan.', 'success');
+    } else {
+      const res = await apiCall('updateReportDisbursementBatch', {
+        ids: ctx.ids,
+        status,
+        note
+      });
+      closeDisbursementModal();
+      STATE.selectedReportIds.clear();
+      showToast(res.message || 'Status pencairan kegiatan berhasil disimpan.', 'success');
+    }
+    await Promise.all([loadGroupsList(true), loadReportsList(true)]);
+  } catch (err) {} finally {
+    setLoading(false);
+  }
+}
 function buildRekapNameClusters(groupsData) {
   const variantMap = new Map();
   groupsData.forEach((g, gIdx) => {
@@ -10092,6 +10349,8 @@ BUKA_KUNCI_KELOMPOK: { label: 'Buka Kunci Kelompok', badge: 'badge-blue', cat: '
   UBAH_STATUS_USER: { label: 'Ubah Status Akun', badge: 'badge-warn', cat: 'ADMIN' },
   UBAH_LOGO: { label: 'Ubah Logo Cover', badge: 'badge-blue', cat: 'ADMIN' },
   BERSIHKAN_LOG: { label: 'Bersihkan Log', badge: 'badge-red', cat: 'ADMIN' }
+   STATUS_PENCAIRAN_KELOMPOK: { label: 'Status Pencairan Kelompok', badge: 'badge-green', cat: 'KELOMPOK' },
+  STATUS_PENCAIRAN_LAPORAN: { label: 'Status Pencairan Kegiatan', badge: 'badge-green', cat: 'LAPORAN' },
 };
 
 function getLogActionInfo(actionCode) {
