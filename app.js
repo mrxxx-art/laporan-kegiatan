@@ -4010,7 +4010,6 @@ function addDaftarBayarCard(db = {}) {
             <th style="width:120px">Satuan (Rp)</th>
             <th style="width:76px">Jml Keg</th>
             <th style="width:60px">Pajak</th>
-            <th style="width:40px"></th>
             <th style="width:104px" class="center">Urut / Hapus</th>
           </tr>
         </thead>
