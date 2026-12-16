@@ -30,6 +30,8 @@ const STATE = {
   selectedReportGroupKey: null,
   selectedYear: String(new Date().getFullYear()),
   selectedReportIds: new Set(),
+  selectedReportGroupKeys: new Set(),
+  rekapModalState: null,
   backupSelectedIds: new Set(),
   moveTargetGroupId: '',
   editGroupReturnTo: null,
@@ -365,6 +367,7 @@ function setSelectedYear(newYear) {
   STATE.selectedYear = String(newYear);
   STATE.selectedReportGroupKey = null;
   STATE.selectedReportIds.clear();
+   STATE.selectedReportGroupKeys.clear();
   STATE.backupSelectedIds.clear();
   populateYearSelectors();
   renderGroupCards();
@@ -871,6 +874,8 @@ function forceLogout(reasonMsg) {
   STATE.activeGroup = null;
 STATE.selectedReportGroupKey = null;
 STATE.selectedReportIds.clear();
+   STATE.selectedReportGroupKeys.clear();
+  STATE.rekapModalState = null;
    STATE.backupSelectedIds.clear();
   STATE.editGroupReturnTo = null;
   STATE.participantMatrix = null;
@@ -5741,6 +5746,7 @@ function renderDaftarLaporanGroups() {
 
   if (!groups.length) {
     grid.innerHTML = '<div class="center muted" style="grid-column:1/-1;padding:24px;">Belum ada kelompok kegiatan tersimpan.</div>';
+    updateGroupRekapBar();
     return;
   }
 
@@ -5749,16 +5755,24 @@ function renderDaftarLaporanGroups() {
     const unitInfo = (STATE.user && STATE.user.role === 'admin' && g.unitKerja)
       ? `<div><b>Unit Kerja:</b> ${escapeHtml(g.unitKerja)}</div>` : '';
     const isOrphanGroup = !g.key.startsWith('GRP:');
-  const lockBadge = g.groupLocked ? `<span class="badge badge-warn">🔒 Dikunci</span>` : '';
-  const orphanBadge = isOrphanGroup ? `<span class="badge badge-red">Kelompok Terhapus</span>` : '';
-  const card = document.createElement('div');
-  card.className = 'report-group-card' + (g.groupLocked ? ' group-card-locked' : '');
-  card.innerHTML = `
-    <div class="group-card-top">
-      <span class="badge badge-blue">#${idx + 1} • ${g.reports.length} Kegiatan</span>
-      <span class="badge badge-green">${g.pesertaUnik} Peserta</span>
-      ${lockBadge}${orphanBadge}
-    </div>
+    const isChecked = STATE.selectedReportGroupKeys.has(g.key);
+    const lockBadge = g.groupLocked ? `<span class="badge badge-warn">🔒 Dikunci</span>` : '';
+    const orphanBadge = isOrphanGroup ? `<span class="badge badge-red">Kelompok Terhapus</span>` : '';
+    const card = document.createElement('div');
+    card.className = 'report-group-card'
+      + (g.groupLocked ? ' group-card-locked' : '')
+      + (isChecked ? ' group-card-selected' : '');
+    card.innerHTML = `
+      <div class="group-card-top">
+        <label class="group-check-label" title="Centang kelompok ini untuk dicetak ke Rekap Excel / PDF">
+          <input type="checkbox" class="bulk-checkbox group-rekap-check" data-gkey="${escapeHtml(g.key)}" ${isChecked ? 'checked' : ''}>
+          <span class="badge badge-blue">#${idx + 1} • ${g.reports.length} Kegiatan</span>
+        </label>
+        <div class="inline-controls" style="gap:4px;">
+          <span class="badge badge-green">${g.pesertaUnik} Peserta</span>
+          ${lockBadge}${orphanBadge}
+        </div>
+      </div>
       <h4>${escapeHtml(g.judulSk || '(Tanpa Judul SK)')}</h4>
       <div class="group-card-meta">
         <div><b>No. SK:</b> ${escapeHtml(g.nomorSk || '-')}</div>
@@ -5778,38 +5792,52 @@ function renderDaftarLaporanGroups() {
       <div class="group-card-actions"></div>
     `;
 
+    const grpCb = card.querySelector('.group-rekap-check');
+    if (grpCb) {
+      grpCb.addEventListener('change', () => {
+        if (grpCb.checked) {
+          STATE.selectedReportGroupKeys.add(g.key);
+          card.classList.add('group-card-selected');
+        } else {
+          STATE.selectedReportGroupKeys.delete(g.key);
+          card.classList.remove('group-card-selected');
+        }
+        updateGroupRekapBar();
+      });
+    }
+
     const act = card.querySelector('.group-card-actions');
-  const bView = document.createElement('button');
-  bView.type = 'button';
-  bView.className = 'btn btn-primary btn-sm';
-  bView.textContent = `👁️ Lihat (${g.reports.length} Kegiatan)`;
-  bView.onclick = () => window.openReportGroupDetail(g.key);
-  act.appendChild(bView);
+    const bView = document.createElement('button');
+    bView.type = 'button';
+    bView.className = 'btn btn-primary btn-sm';
+    bView.textContent = `👁️ Lihat (${g.reports.length} Kegiatan)`;
+    bView.onclick = () => window.openReportGroupDetail(g.key);
+    act.appendChild(bView);
 
-  if (canModifyGroupObj(g)) {
-    const bEdit = document.createElement('button');
-    bEdit.type = 'button';
-    bEdit.className = 'btn btn-outline btn-xs';
-    bEdit.textContent = '✏️ Edit Kelompok';
-    bEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
-    act.appendChild(bEdit);
+    if (canModifyGroupObj(g)) {
+      const bEdit = document.createElement('button');
+      bEdit.type = 'button';
+      bEdit.className = 'btn btn-outline btn-xs';
+      bEdit.textContent = '✏️ Edit Kelompok';
+      bEdit.onclick = () => window.editGroupById(g.groupId, 'daftar-laporan');
+      act.appendChild(bEdit);
 
-    const bSyncSk = document.createElement('button');
-    bSyncSk.type = 'button';
-    bSyncSk.className = 'btn btn-outline btn-xs';
-    bSyncSk.textContent = '🔄 Sinkron Data SK';
-    bSyncSk.title = 'Sinkronkan Judul SK & Nomor SK kelompok ke seluruh kegiatan & Daftar Bayar';
-    bSyncSk.onclick = () => window.syncGroupSkById(g.groupId);
-    act.appendChild(bSyncSk);
-  }
-     if (g.canManageGroupLock && g.groupId) {
-    const bLockGrp = document.createElement('button');
-    bLockGrp.type = 'button';
-    bLockGrp.className = g.groupLocked ? 'btn btn-warn btn-xs' : 'btn btn-outline btn-xs';
-    bLockGrp.textContent = g.groupLocked ? '🔓 Buka Kunci' : '🔒 Kunci Kelompok';
-    bLockGrp.onclick = () => window.toggleGroupLockById(g.groupId);
-    act.appendChild(bLockGrp);
-  }
+      const bSyncSk = document.createElement('button');
+      bSyncSk.type = 'button';
+      bSyncSk.className = 'btn btn-outline btn-xs';
+      bSyncSk.textContent = '🔄 Sinkron Data SK';
+      bSyncSk.title = 'Sinkronkan Judul SK & Nomor SK kelompok ke seluruh kegiatan & Daftar Bayar';
+      bSyncSk.onclick = () => window.syncGroupSkById(g.groupId);
+      act.appendChild(bSyncSk);
+    }
+    if (g.canManageGroupLock && g.groupId) {
+      const bLockGrp = document.createElement('button');
+      bLockGrp.type = 'button';
+      bLockGrp.className = g.groupLocked ? 'btn btn-warn btn-xs' : 'btn btn-outline btn-xs';
+      bLockGrp.textContent = g.groupLocked ? '🔓 Buka Kunci' : '🔒 Kunci Kelompok';
+      bLockGrp.onclick = () => window.toggleGroupLockById(g.groupId);
+      act.appendChild(bLockGrp);
+    }
 
     if (g.groupId) {
       const bSk = document.createElement('button');
@@ -5835,19 +5863,20 @@ function renderDaftarLaporanGroups() {
 
       act.append(bXls, bPdf);
     }
-     if (isOrphanGroup && g.reports.some(r => r.canEdit !== false)) {
-    const bClean = document.createElement('button');
-    bClean.type = 'button';
-    bClean.className = 'btn btn-del btn-xs';
-    bClean.textContent = '🗑️ Hapus';
-    bClean.onclick = () => window.deleteOrphanGroupReports(g.key);
-    act.appendChild(bClean);
-  }
+    if (isOrphanGroup && g.reports.some(r => r.canEdit !== false)) {
+      const bClean = document.createElement('button');
+      bClean.type = 'button';
+      bClean.className = 'btn btn-del btn-xs';
+      bClean.textContent = '🗑️ Hapus';
+      bClean.onclick = () => window.deleteOrphanGroupReports(g.key);
+      act.appendChild(bClean);
+    }
 
     grid.appendChild(card);
   });
-}
 
+  updateGroupRekapBar();
+}
 window.openReportGroupDetail = function (groupKey, replaceRoute = false) {
   STATE.selectedReportGroupKey = groupKey;
   STATE.selectedReportIds.clear();
@@ -6271,7 +6300,6 @@ async function openGroupParticipantsModal(groupSummary) {
         satuan: Number(p.satuan || (masterGroup ? masterGroup.nominalDefault : 0) || 0)
       }));
 
-    // Map laporan lengkap berdasarkan ID agar urutan 1..N tetap mengikuti urutan tanggal di Daftar Kegiatan
     const fullMap = new Map();
     (repRes.reports || []).forEach(r => fullMap.set(r.id, r));
 
@@ -6289,7 +6317,6 @@ async function openGroupParticipantsModal(groupSummary) {
       };
     });
 
-    // Gabungkan peserta master kelompok + peserta tambahan yang mungkin sudah ada di laporan tertentu
     const participants = [];
     const seen = new Set();
     const pushParticipant = (p, fallbackNominal = 0) => {
@@ -6311,11 +6338,15 @@ async function openGroupParticipantsModal(groupSummary) {
       act.peserta.forEach(p => pushParticipant(p, act.nominalDefault || grpNom));
     });
 
-    // Bangun matriks centang sesuai kondisi aktual tiap kegiatan saat ini
     const checks = participants.map(p => {
       const pKey = normKey(p.nama);
       return activities.map(act => act.peserta.some(ap => normKey(ap.nama) === pKey));
     });
+
+    // Target default per peserta = jumlah kegiatan editable yang sedang tercentang
+    const targets = checks.map(row =>
+      row.filter((v, aIdx) => v && activities[aIdx].canEdit).length
+    );
 
     STATE.participantMatrix = {
       groupKey: groupSummary.key,
@@ -6326,7 +6357,8 @@ async function openGroupParticipantsModal(groupSummary) {
       masterParticipants: masterPeserta,
       activities,
       participants,
-      checks
+      checks,
+      targets
     };
 
     document.getElementById('peserta-modal-subtitle').textContent =
@@ -6356,7 +6388,6 @@ async function openGroupParticipantsModal(groupSummary) {
     setLoading(false);
   }
 }
-
 function closeGroupParticipantsModal() {
   document.getElementById('modal-group-participants').classList.add('hidden');
   const prevKey = STATE.participantMatrix ? STATE.participantMatrix.groupKey : STATE.selectedReportGroupKey;
@@ -6379,11 +6410,13 @@ function reloadMatrixFromGroupMaster() {
     return showToast('Daftar peserta pada data Kelompok masih kosong. Isi terlebih dahulu lewat tombol Edit Kelompok.', 'warn');
   }
 
+  const editableCount = m.activities.filter(act => act.canEdit).length;
   m.participants = m.masterParticipants.map(p => ({ ...p }));
   m.checks = m.participants.map(() => m.activities.map(act => act.canEdit));
+  m.targets = m.participants.map(() => editableCount);
   renderParticipantMatrixTable();
   showToast(
-    `Daftar peserta dimuat ulang (${m.participants.length} orang) dan dicentang untuk seluruh ${m.activities.length} kegiatan. Silakan uncheck jika ada yang tidak ikut.`,
+    `Daftar peserta dimuat ulang (${m.participants.length} orang) dan dicentang untuk seluruh ${m.activities.length} kegiatan.`,
     'success'
   );
 }
@@ -6391,22 +6424,120 @@ function reloadMatrixFromGroupMaster() {
 function toggleAllMatrixChecks(checked) {
   const m = STATE.participantMatrix;
   if (!m) return;
+  const editableCount = m.activities.filter(act => act.canEdit).length;
   m.checks = m.participants.map(() => m.activities.map(act => (act.canEdit ? checked : false)));
+  m.targets = m.participants.map(() => (checked ? editableCount : 0));
   renderParticipantMatrixTable();
 }
+function shuffleArrayFisherYates(arr) {
+  const copy = arr.slice();
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
 
+function generateRandomBalancedMatrix() {
+  const m = STATE.participantMatrix;
+  if (!m || !m.participants.length) return;
+
+  const editableIndices = m.activities
+    .map((act, idx) => (act.canEdit ? idx : -1))
+    .filter(idx => idx !== -1);
+
+  if (!editableIndices.length) {
+    return showToast('Semua kegiatan pada kelompok ini terkunci dan tidak dapat diubah.', 'warn');
+  }
+
+  const maxKeg = editableIndices.length;
+
+  // Pastikan target terbaru terbaca dari input DOM dan berada di rentang 0..maxKeg
+  document.querySelectorAll('#matrix-peserta-tbody .matrix-target-inp').forEach(inp => {
+    const pIdx = Number(inp.dataset.pidx);
+    const val = Math.max(0, Math.min(maxKeg, Math.round(Number(inp.value || 0))));
+    m.targets[pIdx] = val;
+    inp.value = val;
+  });
+
+  // Reset seluruh centang pada kegiatan yang bisa diedit
+  const colLoad = {};
+  editableIndices.forEach(aIdx => { colLoad[aIdx] = 0; });
+  m.participants.forEach((_, pIdx) => {
+    editableIndices.forEach(aIdx => { m.checks[pIdx][aIdx] = false; });
+  });
+
+  // 1. Peserta dengan target full langsung mendapat seluruh kegiatan
+  const partialList = [];
+  m.participants.forEach((_, pIdx) => {
+    const t = Math.max(0, Math.min(maxKeg, Number(m.targets[pIdx] || 0)));
+    if (t === maxKeg) {
+      editableIndices.forEach(aIdx => {
+        m.checks[pIdx][aIdx] = true;
+        colLoad[aIdx]++;
+      });
+    } else if (t > 0) {
+      partialList.push({ pIdx, target: t });
+    }
+  });
+
+  // 2. Peserta dengan target sebagian: acak urutan, lalu bagi ke kegiatan dengan beban paling rendah (tie-break acak)
+  const shuffledPartials = shuffleArrayFisherYates(partialList)
+    .sort((a, b) => b.target - a.target);
+
+  shuffledPartials.forEach(item => {
+    const candidates = editableIndices.map(aIdx => ({
+      aIdx,
+      load: colLoad[aIdx],
+      rnd: Math.random()
+    }));
+    candidates.sort((a, b) => (a.load !== b.load ? a.load - b.load : a.rnd - b.rnd));
+
+    for (let k = 0; k < item.target; k++) {
+      const chosenIdx = candidates[k].aIdx;
+      m.checks[item.pIdx][chosenIdx] = true;
+      colLoad[chosenIdx]++;
+    }
+  });
+
+  // 3. Sinkronkan tampilan checkbox tanpa menghilangkan nilai Target Keg.
+  const tbody = document.getElementById('matrix-peserta-tbody');
+  m.participants.forEach((_, pIdx) => {
+    editableIndices.forEach(aIdx => {
+      const checked = !!m.checks[pIdx][aIdx];
+      const cb = tbody.querySelector(`.matrix-cell-cb[data-pidx="${pIdx}"][data-aidx="${aIdx}"]`);
+      if (cb) {
+        cb.checked = checked;
+        cb.closest('td').classList.toggle('is-checked', checked);
+      }
+    });
+  });
+
+  updateMatrixSummaryCounts();
+  const loads = editableIndices.map(aIdx => colLoad[aIdx]);
+  const minLoad = Math.min(...loads);
+  const maxLoad = Math.max(...loads);
+  const rangeTxt = minLoad === maxLoad ? `${minLoad} orang` : `${minLoad}–${maxLoad} orang`;
+  showToast(
+    `Kegiatan berhasil di-generate secara acak dan merata (${rangeTxt} per kegiatan). Anda tetap bisa mengubah centang secara manual.`,
+    'success'
+  );
+}
 function renderParticipantMatrixTable() {
   const m = STATE.participantMatrix;
   if (!m) return;
   const thead = document.getElementById('matrix-peserta-thead');
   const tbody = document.getElementById('matrix-peserta-tbody');
+  const editableCount = m.activities.filter(act => act.canEdit).length;
 
-  // Header: No | Nama Peserta | Kegiatan 1..N
   let headHtml = `
     <tr>
       <th class="col-sticky-no">No</th>
       <th class="col-sticky-name">
-        Nama Peserta <small class="muted" style="font-weight:500;">(centang samping nama = semua keg.)</small>
+        Nama Peserta <small class="muted" style="font-weight:500;">(centang = semua keg.)</small>
+      </th>
+      <th class="col-sticky-target" title="Isi jumlah kegiatan yang diinginkan (0–${editableCount}), lalu klik Generate Kegiatan Acak">
+        Target<br>Keg. <small class="muted" style="font-weight:600;">(0–${editableCount})</small>
       </th>
   `;
   m.activities.forEach((act, aIdx) => {
@@ -6416,6 +6547,7 @@ function renderParticipantMatrixTable() {
       <th class="matrix-col-head" title="${escapeHtml(titleTip)}">
         <span class="keg-num">Keg. ${act.index}</span>
         <span class="keg-date">${escapeHtml(formatShortDateId(act.tanggalMulai))}</span>
+        <span class="keg-cnt" id="matrix-col-cnt-${aIdx}">0 org</span><br>
         <input type="checkbox" class="bulk-checkbox matrix-col-all" data-aidx="${aIdx}" ${act.canEdit ? '' : 'disabled'} title="Centang / hapus centang semua peserta untuk Kegiatan ${act.index}">
       </th>
     `;
@@ -6423,9 +6555,8 @@ function renderParticipantMatrixTable() {
   headHtml += '</tr>';
   thead.innerHTML = headHtml;
 
-  // Body: Baris per Peserta
   if (!m.participants.length) {
-    tbody.innerHTML = `<tr><td colspan="${m.activities.length + 2}" class="center muted" style="padding:20px;">Belum ada peserta. Klik Edit Kelompok untuk menambahkan peserta (bisa via Upload Excel).</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="${m.activities.length + 3}" class="center muted" style="padding:20px;">Belum ada peserta. Klik Edit Kelompok untuk menambahkan peserta (bisa via Upload Excel).</td></tr>`;
     updateMatrixSummaryCounts();
     return;
   }
@@ -6435,6 +6566,9 @@ function renderParticipantMatrixTable() {
     const tr = document.createElement('tr');
     const infoParts = [p.jabatan, [p.pangkat, p.golongan].filter(Boolean).join(' ')].filter(Boolean);
     const metaLine = infoParts.join(' • ') + (p.satuan ? ` • Rp ${formatRupiah(p.satuan)}` : '');
+    const targetVal = Number.isFinite(Number(m.targets && m.targets[pIdx]))
+      ? Math.max(0, Math.min(editableCount, Number(m.targets[pIdx])))
+      : 0;
 
     let rowHtml = `
       <td class="col-sticky-no">${pIdx + 1}</td>
@@ -6449,6 +6583,9 @@ function renderParticipantMatrixTable() {
             <span class="matrix-count-pill" id="matrix-row-cnt-${pIdx}">0/${m.activities.length}</span>
           </div>
         </div>
+      </td>
+      <td class="col-sticky-target">
+        <input type="number" class="matrix-target-inp" data-pidx="${pIdx}" min="0" max="${editableCount}" value="${targetVal}" ${editableCount === 0 ? 'disabled' : ''} title="Jumlah kegiatan untuk ${escapeHtml(p.nama)} (maks. ${editableCount})">
       </td>
     `;
 
@@ -6466,7 +6603,20 @@ function renderParticipantMatrixTable() {
     tbody.appendChild(tr);
   });
 
-  // Event: klik sel / checkbox sel
+  // Event input Target Kegiatan per peserta
+  tbody.querySelectorAll('.matrix-target-inp').forEach(inp => {
+    const syncTarget = (clampDom = false) => {
+      const pIdx = Number(inp.dataset.pidx);
+      let v = parseInt(inp.value, 10);
+      if (isNaN(v) || v < 0) v = 0;
+      if (v > editableCount) v = editableCount;
+      m.targets[pIdx] = v;
+      if (clampDom) inp.value = v;
+    };
+    inp.addEventListener('input', () => syncTarget(false));
+    inp.addEventListener('change', () => syncTarget(true));
+  });
+
   tbody.querySelectorAll('.matrix-cell-cb').forEach(cb => {
     cb.addEventListener('change', () => {
       const pIdx = Number(cb.dataset.pidx);
@@ -6488,7 +6638,6 @@ function renderParticipantMatrixTable() {
     });
   });
 
-  // Event: checkbox semua kegiatan per 1 peserta (baris)
   tbody.querySelectorAll('.matrix-row-all').forEach(rowCb => {
     rowCb.addEventListener('change', () => {
       const pIdx = Number(rowCb.dataset.pidx);
@@ -6502,11 +6651,13 @@ function renderParticipantMatrixTable() {
           cellCb.closest('td').classList.toggle('is-checked', val);
         }
       });
+      m.targets[pIdx] = val ? editableCount : 0;
+      const tInp = tbody.querySelector(`.matrix-target-inp[data-pidx="${pIdx}"]`);
+      if (tInp) tInp.value = m.targets[pIdx];
       updateMatrixSummaryCounts();
     });
   });
 
-  // Event: checkbox semua peserta per 1 kegiatan (kolom)
   thead.querySelectorAll('.matrix-col-all').forEach(colCb => {
     colCb.addEventListener('change', () => {
       const aIdx = Number(colCb.dataset.aidx);
@@ -6525,7 +6676,6 @@ function renderParticipantMatrixTable() {
 
   updateMatrixSummaryCounts();
 }
-
 function updateMatrixSummaryCounts() {
   const m = STATE.participantMatrix;
   if (!m) return;
@@ -6533,7 +6683,6 @@ function updateMatrixSummaryCounts() {
   const totalParts = m.participants.length;
   let totalChecked = 0;
 
-  // Sinkronkan jumlah & status checkbox per baris peserta
   m.participants.forEach((_, pIdx) => {
     const rowChecks = m.checks[pIdx] || [];
     const cnt = rowChecks.filter(Boolean).length;
@@ -6551,10 +6700,12 @@ function updateMatrixSummaryCounts() {
     }
   });
 
-  // Sinkronkan status checkbox header per kolom kegiatan
   m.activities.forEach((_, aIdx) => {
     let colCnt = 0;
     m.participants.forEach((__, pIdx) => { if (m.checks[pIdx] && m.checks[pIdx][aIdx]) colCnt++; });
+    const colCntEl = document.getElementById(`matrix-col-cnt-${aIdx}`);
+    if (colCntEl) colCntEl.textContent = `${colCnt} org`;
+
     const colCb = document.querySelector(`#matrix-peserta-thead .matrix-col-all[data-aidx="${aIdx}"]`);
     if (colCb) {
       colCb.checked = totalParts > 0 && colCnt === totalParts;
@@ -9010,6 +9161,58 @@ async function handleBulkPrintPayrollPdf() {
     setLoading(false);
   }
 }
+
+// ==================== REKAP MULTI-KELOMPOK (CHECKLIST, FUZZY NAMA, URUTAN, EXCEL & PDF) ====================
+function updateGroupRekapBar() {
+  const count = STATE.selectedReportGroupKeys.size;
+  const countEl = document.getElementById('selected-groups-count');
+  const btnXls = document.getElementById('btn-rekap-groups-excel');
+  const btnPdf = document.getElementById('btn-rekap-groups-pdf');
+  const btnClear = document.getElementById('btn-rekap-groups-clear');
+  const checkAll = document.getElementById('check-all-report-groups');
+
+  if (countEl) countEl.textContent = `${count} kelompok dipilih`;
+  if (btnXls) btnXls.disabled = count === 0;
+  if (btnPdf) btnPdf.disabled = count === 0;
+  if (btnClear) btnClear.classList.toggle('hidden', count === 0);
+
+  if (checkAll) {
+    const visibleCbs = Array.from(document.querySelectorAll('#reports-groups-grid .group-rekap-check'));
+    const checkedVisible = visibleCbs.filter(c => c.checked).length;
+    checkAll.checked = visibleCbs.length > 0 && checkedVisible === visibleCbs.length;
+    checkAll.indeterminate = checkedVisible > 0 && checkedVisible < visibleCbs.length;
+  }
+}
+
+function stripNameTitlesAndPunct(rawName) {
+  let s = String(rawName || '').toLowerCase();
+  // Pisahkan gelar setelah koma (jika bukan satu-satunya teks)
+  const commaParts = s.split(',');
+  if (commaParts.length > 1 && commaParts[0].trim().length >= 3) {
+    s = commaParts[0];
+  }
+  s = s.replace(/[.,()'"`\-_/]/g, ' ');
+  const titleWords = new Set([
+    'prof', 'dr', 'drs', 'dra', 'ir', 'hj', 'h', 'kh', 'ns', 'apt', 'drg',
+    'spd', 'skom', 'se', 'st', 'sh', 'ssos', 'ssi', 'sip', 'spt', 'spi', 'skm',
+    'skep', 'sfarm', 'spsi', 'shum', 'sag', 'str', 'ss', 'sak', 'si',
+    'mpd', 'msi', 'mm', 'mt', 'mh', 'mkom', 'msc', 'mkes', 'ma', 'mhum', 'mak', 'mba', 'med', 'mfil',
+    'phd', 'amd', 'ame', 'amk', 'amkeb', 'mkep', 'mgr'
+  ]);
+  const tokens = s.split(/\s+/).filter(t => t && !titleWords.has(t));
+  return tokens.join(' ').trim();
+}
+
+function phoneticFoldIndo(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/ck/g, 'k')
+    .replace(/ch/g, 'c')
+    .replace(/ph/g, 'f')
+    .replace(/oe/g, 'u')
+    .replace(/dj/g, 'j')
+    .replace(/tj/g, 'c')
+    .replace(/([a
 // ==================== ADMIN KELOLA USER & GANTI PASSWORD ====================
 async function loadUsersList(silent = false) {
   if (!silent) setLoading(true, 'Memuat daftar akun...');
