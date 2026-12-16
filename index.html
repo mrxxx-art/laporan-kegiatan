@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=5.2">
+  <link rel="stylesheet" href="styles.css?v=5.3">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -624,6 +624,7 @@
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-edit-group">✏️ Edit Kelompok</button>
               <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-sync-sk">🔄 Sinkron Data SK</button>
               <button type="button" class="btn btn-warn btn-sm hidden" id="btn-detail-edit-peserta">👥 Edit Peserta Kegiatan</button>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btn-detail-disbursement">💸 Status Pencairan</button>
               <button type="button" class="btn btn-outline btn-sm admin-only hidden" id="btn-detail-clear-history">🧹 Hapus Riwayat Cetak/Edit</button>
               <button type="button" class="btn btn-success btn-sm" id="btn-detail-pay-excel">📊 Bayar Kelompok (XLS)</button>
               <button type="button" class="btn btn-danger btn-sm" id="btn-detail-pay-pdf">📄 Bayar Kelompok (PDF)</button>
@@ -649,6 +650,7 @@
                 <button type="button" class="btn btn-sm btn-secondary" id="btn-bulk-print-hadir">📋 Cetak Daftar Hadir (PDF)</button>
                 <button type="button" class="btn btn-sm btn-warn" id="btn-bulk-print-bayar">💰 Cetak Daftar Bayar (PDF)</button>
                 <button type="button" class="btn btn-sm btn-outline hidden" id="btn-bulk-remove-sk">🚫 Hilangkan SK</button>
+                <button type="button" class="btn btn-sm btn-success hidden" id="btn-bulk-disbursement">💸 Status Pencairan</button>
                 <button type="button" class="btn btn-sm btn-primary hidden" id="btn-bulk-lock">🔒 Kunci Terpilih</button>
                 <button type="button" class="btn btn-sm btn-secondary hidden" id="btn-bulk-share">👁️ Dapat Diakses Oleh</button>
                 <button type="button" class="btn btn-sm btn-success admin-only hidden" id="btn-bulk-backup-excel">💾 Backup Excel Terpilih</button>
@@ -1138,6 +1140,59 @@
       </div>
     </div>
   </div>
-  <script src="app.js?v=4.24" defer></script>
+
+  <!-- MODAL TANDAI STATUS PENCAIRAN (SUDAH DICAIRKAN / TIDAK DICAIRKAN + KETERANGAN) -->
+  <div id="modal-disbursement" class="overlay hidden">
+    <div class="modal-card card-3d">
+      <div class="card-header">
+        <div>
+          <h3>💸 Status Pencairan &amp; Keterangan</h3>
+          <small class="muted" id="disb-modal-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-disb-modal">✕</button>
+      </div>
+
+      <div class="disb-choice-grid">
+        <label class="disb-choice-card disb-choice-yes">
+          <input type="checkbox" id="disb-check-yes" class="bulk-checkbox">
+          <div>
+            <strong>✅ Sudah Dicairkan</strong>
+            <small class="muted">Tandai honorarium/kegiatan sudah cair</small>
+          </div>
+        </label>
+        <label class="disb-choice-card disb-choice-no">
+          <input type="checkbox" id="disb-check-no" class="bulk-checkbox">
+          <div>
+            <strong>❌ Tidak Dicairkan</strong>
+            <small class="muted">Tandai tidak dicairkan / tidak dibayarkan</small>
+          </div>
+        </label>
+      </div>
+
+      <div id="disb-note-wrap" class="form-group hidden" style="margin-top:12px;">
+        <label for="disb-note">Keterangan Pencairan *</label>
+        <textarea id="disb-note" rows="3" placeholder="Tulis keterangan pencairan (mis: Cair tgl ..., No. SP2D ..., atau alasan tidak dicairkan)..."></textarea>
+      </div>
+
+      <div id="disb-apply-all-wrap" class="lock-toggle-box hidden" style="margin-top:10px;">
+        <label class="lock-switch-row">
+          <input type="checkbox" id="disb-apply-all-reports" class="bulk-checkbox">
+          <div>
+            <strong>Terapkan juga ke seluruh kegiatan dalam kelompok ini</strong>
+            <small class="muted" style="display:block;">Jika dicentang, kolom Keterangan pada semua kegiatan di dalam kelompok ini ikut diperbarui.</small>
+          </div>
+        </label>
+      </div>
+
+      <div class="form-footer-bar" style="justify-content:space-between;gap:8px;margin-top:16px;flex-wrap:wrap;">
+        <button type="button" class="btn btn-sm btn-outline" id="btn-clear-disb-status">Hapus Tanda</button>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-outline" id="btn-cancel-disb-modal">Batal</button>
+          <button type="button" class="btn btn-primary" id="btn-save-disb-modal">💾 Simpan Status</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js?v=4.25" defer></script>
 </body>
 </html>
