@@ -9252,10 +9252,10 @@ function stripNameTitlesAndPunct(rawName) {
   if (commaParts.length > 1 && commaParts[0].trim().length >= 3) {
     s = commaParts[0];
   }
-  // Hapus gelar depan (Prof., Dr., Ir., Drs., Dra., H., Hj., dll.)
-  s = s.replace(/^(?:(?:prof|drs|dra|drg|dr|ir|hj|h|kh|ns|apt)\.?\s+)+/i, ' ');
-  // Hapus gelar belakang bertitik tanpa koma (S.Pd., M.Pd., A.Md., S.Kom., dll.) tanpa menghapus inisial tengah seperti "M. G."
-  s = s.replace(/(?:\s+(?:s\.?\s*pd|s\.?\s*kom|s\.?\s*sos|s\.?\s*si|s\.?\s*ip|s\.?\s*pt|s\.?\s*pi|s\.?\s*km|s\.?\s*kep|s\.?\s*farm|s\.?\s*psi|s\.?\s*hum|s\.?\s*ag|s\.?\s*tr|s\.?\s*ak|s\.?\s*e|s\.?\s*t|s\.?\s*h|m\.?\s*pd|m\.?\s*si|m\.?\s*kom|m\.?\s*sc|m\.?\s*kes|m\.?\s*hum|m\.?\s*ak|m\.?\s*ba|m\.?\s*ed|m\.?\s*fil|m\.?\s*kep|m\.?\s*m|m\.?\s*t|m\.?\s*h|m\.?\s*a|ph\.?\s*d|a\.?\s*md|a\.?\s*m\.?\s*e|a\.?\s*m\.?\s*k|a\.?\s*m\.?\s*keb)\.?)+$/i, ' ');
+  // Hapus gelar depan (Prof., Dr., Ir., Drs., Dra., Pdt., H., Hj., dll.)
+  s = s.replace(/^(?:(?:prof|drs|dra|drg|dr|ir|hj|h|kh|ns|apt|pdt|rm|sr|br|ust|ustadz|ustadzah|bpk|ibu|sdr|sdri)\.?\s+)+/i, ' ');
+  // Hapus gelar belakang tanpa koma (S.H., SH, S.Pd., M.Pd., A.Md., dll.) tanpa menghapus inisial tengah seperti "M. G."
+  s = s.replace(/(?:\s+(?:s\.?\s*pd\.?\s*i?|s\.?\s*kom|s\.?\s*sos|s\.?\s*si|s\.?\s*ip|s\.?\s*pt|s\.?\s*pi|s\.?\s*km|s\.?\s*kep|s\.?\s*farm|s\.?\s*psi|s\.?\s*hum|s\.?\s*ag|s\.?\s*tr|s\.?\s*ak|s\.?\s*sn|s\.?\s*th|s\.?\s*tp|s\.?\s*hut|s\.?\s*ik|s\.?\s*e|s\.?\s*t|s\.?\s*h|s\.?\s*s|m\.?\s*pd\.?\s*i?|m\.?\s*si|m\.?\s*kom|m\.?\s*sc|m\.?\s*kes|m\.?\s*hum|m\.?\s*ak|m\.?\s*ba|m\.?\s*ed|m\.?\s*fil|m\.?\s*kep|m\.?\s*th|m\.?\s*kn|m\.?\s*sn|m\.?\s*m|m\.?\s*t|m\.?\s*h|m\.?\s*a|m\.?\s*e|ph\.?\s*d|a\.?\s*md|a\.?\s*m\.?\s*e|a\.?\s*m\.?\s*k|a\.?\s*m\.?\s*keb|se|sh|st|mm|mt|mh|ma|spd|mpd|msi|skom|skm|ssos|amd|ame)\.?)+$/i, ' ');
   s = s.replace(/[.,()'"`\-_/]/g, ' ');
   return s.replace(/\s+/g, ' ').trim();
 }
@@ -9263,33 +9263,61 @@ function stripNameTitlesAndPunct(rawName) {
 function phoneticFoldIndo(str) {
   return String(str || '')
     .toLowerCase()
+    // Diftong & akhiran ejaan Belanda / Indonesia / daerah (-ouw/-ow/-ou, -oe/-u, -ie/-ei/-ey, dll.)
+    .replace(/ouw\b/g, 'o')
+    .replace(/ow\b/g, 'o')
+    .replace(/ou/g, 'o')
+    .replace(/oe/g, 'u')
+    .replace(/ie/g, 'i')
+    .replace(/ei/g, 'i')
+    .replace(/ey/g, 'i')
+    .replace(/ae/g, 'e')
+    .replace(/au/g, 'o')
+    .replace(/aw\b/g, 'o')
+    .replace(/oy\b/g, 'oi')
+    .replace(/ay\b/g, 'ai')
+    .replace(/uy\b/g, 'ui')
+    // Konsonan bunyi serumpun
     .replace(/ph/g, 'f')
     .replace(/ck/g, 'k')
     .replace(/ch/g, 'k')
     .replace(/c(?=[aoukrlts\s]|$)/g, 'k')
+    .replace(/q/g, 'k')
+    .replace(/x/g, 'ks')
     .replace(/v/g, 'f')
     .replace(/z/g, 's')
     .replace(/dj/g, 'j')
     .replace(/tj/g, 'c')
-    .replace(/oe/g, 'u')
-    .replace(/ie/g, 'i')
-    .replace(/ei/g, 'i')
-    .replace(/ae/g, 'e')
-    .replace(/\by(?=[aeiou])/g, 'j')
+    .replace(/sj/g, 's')
+    .replace(/sy/g, 's')
+    // y sebelum vokal = j (Yohanes/Johanes, Cahyono/Tjahjono, Wijaya/Widjaja)
+    .replace(/y(?=[aeiou])/g, 'j')
     .replace(/y/g, 'i')
+    // H senyap setelah huruf (Sondakh/Sondak, Pandeiroth/Pandeirot, Achmad/Ahmad, Wehantouw/Weantouw)
     .replace(/([a-z])h/g, '$1')
+    // Huruf ganda berurutan (Kalallo/Kalalo, Manoppo/Manopo, Tilaar/Tilar, Robby/Robi)
     .replace(/([a-z])\1+/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
+function softVowelFoldIndo(str) {
+  // Menyamakan vokal berdekatan (e/i dan o/u) seperti Wehantouw/Wihantow, Wendy/Windy, Runtuwene/Runtuweni
+  return phoneticFoldIndo(str)
+    .replace(/[ei]/g, 'i')
+    .replace(/[ou]/g, 'u')
+    .replace(/([a-z])\1+/g, '$1');
+}
+
 function consonantSkeleton(str) {
   const p = phoneticFoldIndo(str);
   if (!p) return '';
-  return p[0] + p.slice(1).replace(/[aeiou]/g, '');
+  const rest = p.slice(1).replace(/[aeiou]/g, '').replace(/([a-z])\1+/g, '$1');
+  return p[0] + rest;
 }
 
 function levenshteinDistance(a, b) {
+  // Damerau-Levenshtein: huruf tertukar posisi (mis: Jeams/James, Jonanes/Johanes) dihitung 1 langkah
   const s = String(a || '');
   const t = String(b || '');
   const m = s.length, n = t.length;
@@ -9302,6 +9330,9 @@ function levenshteinDistance(a, b) {
     for (let j = 1; j <= n; j++) {
       const cost = s[i - 1] === t[j - 1] ? 0 : 1;
       dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && s[i - 1] === t[j - 2] && s[i - 2] === t[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
     }
   }
   return dp[m][n];
@@ -9314,37 +9345,71 @@ function stringSimilarity(a, b) {
   return 1 - (levenshteinDistance(s, t) / maxLen);
 }
 
-function areTokensSimilar(t1, t2, allowNickname = false) {
+function areTokensSimilar(t1, t2, mode = 'strict') {
   if (!t1 || !t2) return false;
   if (t1 === t2) return true;
+
   const p1 = phoneticFoldIndo(t1);
   const p2 = phoneticFoldIndo(t2);
   if (p1 && p1 === p2) return true;
 
-  const minLen = Math.min(p1.length, p2.length);
-  if (minLen >= 4) {
-    if (stringSimilarity(t1, t2) >= 0.78 || stringSimilarity(p1, p2) >= 0.80) return true;
+  const sv1 = softVowelFoldIndo(t1);
+  const sv2 = softVowelFoldIndo(t2);
+  const minP = Math.min(p1.length, p2.length);
+
+  // 1. Soft-vowel identik (cth: Wehantouw <-> Wihantow, Wendy <-> Windy, Runtuwene <-> Runtuweni)
+  if (sv1 && sv1 === sv2 && minP >= 4) return true;
+
+  // 2. Kemiripan Damerau-Levenshtein (raw, fonetik, soft-vowel)
+  const sRaw = stringSimilarity(t1, t2);
+  const sPh = stringSimilarity(p1, p2);
+  const sSv = stringSimilarity(sv1, sv2);
+
+  if (minP >= 4) {
+    if (sRaw >= 0.78 || sPh >= 0.80 || (minP >= 5 && sSv >= 0.84)) return true;
   }
 
-  if (allowNickname) {
-    // 1. Inisial 1 huruf (mis: S. <-> Stifani)
+  // 3. Kerangka konsonan identik (cth: Jems <-> James, Wahantouw <-> Wihantow, Makarawang <-> Makarawung)
+  const c1 = consonantSkeleton(t1);
+  const c2 = consonantSkeleton(t2);
+  const minC = Math.min(c1.length, c2.length);
+  if (minP >= 4 && minC >= 3 && c1 === c2 && Math.abs(p1.length - p2.length) <= 2) {
+    return true;
+  }
+
+  if (mode === 'relaxed' || mode === 'nickname') {
+    // 4. Toleransi ekstra saat kata pasangan (nama depan / marga) sudah cocok
+    if (minP >= 4 && p1[0] === p2[0]) {
+      if (sPh >= 0.72 || sSv >= 0.76) return true;
+      if (minC >= 3 && stringSimilarity(c1, c2) >= 0.75 && Math.abs(p1.length - p2.length) <= 2) {
+        return true;
+      }
+    }
+    if (minP >= 5 && (sPh >= 0.74 || sSv >= 0.78)) return true;
+  }
+
+  if (mode === 'nickname') {
+    // 5. Inisial 1 huruf (cth: S. <-> Stifani, J. <-> James)
     if (p1.length === 1 && p2.length >= 2 && p2.startsWith(p1)) return true;
     if (p2.length === 1 && p1.length >= 2 && p1.startsWith(p2)) return true;
-    // 2. Awalan fonetik >= 3 huruf (mis: Stief->stif <-> Stifani, Erik <-> Ericson, Chris->kris <-> Kristian)
-    if (minLen >= 3 && (p1.startsWith(p2) || p2.startsWith(p1))) return true;
-    // 3. Panggilan potongan tengah/belakang >= 4 huruf (mis: Fani <-> Stifani, Vanny->fani <-> Stevani)
-    if (minLen >= 4 && (p1.includes(p2) || p2.includes(p1))) return true;
-    // 4. Kerangka konsonan >= 3 huruf dengan huruf awal sama (mis: Stev->stf <-> Stifani->stfn)
-    const c1 = consonantSkeleton(t1);
-    const c2 = consonantSkeleton(t2);
-    if (Math.min(c1.length, c2.length) >= 3 && c1[0] === c2[0] && (c1.startsWith(c2) || c2.startsWith(c1))) {
+    // 6. Awalan fonetik >= 3 huruf (cth: Stief->stif <-> Stifani, Erik <-> Ericson, Chris <-> Kristian)
+    if (minP >= 3 && (p1.startsWith(p2) || p2.startsWith(p1) || sv1.startsWith(sv2) || sv2.startsWith(sv1))) {
       return true;
     }
-    // 5. Kemiripan fonetik >= 68% dengan 2 huruf awal sama saat marga/nama belakang sudah cocok
-    if (minLen >= 4 && p1.slice(0, 2) === p2.slice(0, 2) && stringSimilarity(p1, p2) >= 0.68) {
+    // 7. Potongan panggilan tengah/belakang >= 4 huruf (cth: Fani <-> Stifani, Vanny <-> Stevani)
+    if (minP >= 4 && (p1.includes(p2) || p2.includes(p1) || sv1.includes(sv2) || sv2.includes(sv1))) {
+      return true;
+    }
+    // 8. Kerangka konsonan awalan >= 3 huruf dengan huruf awal sama (cth: Stev->stf <-> Stifani->stfn)
+    if (minC >= 3 && c1[0] === c2[0] && (c1.startsWith(c2) || c2.startsWith(c1))) {
+      return true;
+    }
+    // 9. Kemiripan fonetik kuat dengan 2 huruf awal sama
+    if (minP >= 4 && (p1.slice(0, 2) === p2.slice(0, 2) || sv1.slice(0, 2) === sv2.slice(0, 2)) && Math.max(sPh, sSv) >= 0.72) {
       return true;
     }
   }
+
   return false;
 }
 
@@ -9358,20 +9423,33 @@ function areNamesSimilar(rawA, rawB) {
   const phB = phoneticFoldIndo(baseB);
   if (phA && phA === phB) return true;
 
+  const svA = softVowelFoldIndo(baseA);
+  const svB = softVowelFoldIndo(baseB);
+  if (svA && svA === svB && Math.min(phA.length, phB.length) >= 5) return true;
+
   const allA = baseA.split(' ').filter(Boolean);
   const allB = baseB.split(' ').filter(Boolean);
   const toksA = allA.filter(t => t.length >= 2);
   const toksB = allB.filter(t => t.length >= 2);
   if (!toksA.length || !toksB.length) return false;
 
+  // Kasus nama tergabung tanpa spasi (cth: "JamesWehantouw" vs "James Wihantow")
+  if (toksA.length !== toksB.length) {
+    const compactA = svA.replace(/\s+/g, '');
+    const compactB = svB.replace(/\s+/g, '');
+    if (Math.min(compactA.length, compactB.length) >= 7 && stringSimilarity(compactA, compactB) >= 0.88) {
+      return true;
+    }
+  }
+
   // Sama-sama hanya 1 kata bermakna
   if (toksA.length === 1 && toksB.length === 1) {
     if (allA.length === 1 && allB.length === 1) {
-      return areTokensSimilar(toksA[0], toksB[0], true);
+      return areTokensSimilar(toksA[0], toksB[0], 'nickname');
     }
     if (allA.length >= 2 && allB.length >= 2) {
-      return areTokensSimilar(allA[allA.length - 1], allB[allB.length - 1], false)
-        && areTokensSimilar(allA[0], allB[0], true);
+      return areTokensSimilar(allA[allA.length - 1], allB[allB.length - 1], 'relaxed')
+        && areTokensSimilar(allA[0], allB[0], 'nickname');
     }
     return false;
   }
@@ -9379,17 +9457,17 @@ function areNamesSimilar(rawA, rawB) {
   const shorter = toksA.length <= toksB.length ? toksA : toksB;
   const longer = toksA.length <= toksB.length ? toksB : toksA;
 
-  // Kasus 1: Salah satu 1 kata bermakna (termasuk pola inisial "S. Makarawung" vs "Stifani M. G. Makarawung")
+  // Kasus 1: Salah satu 1 kata bermakna (termasuk inisial "S. Makarawung" / "J. Wehantouw")
   if (shorter.length === 1 && longer.length >= 2) {
     const shAll = toksA.length <= toksB.length ? allA : allB;
     const lgAll = toksA.length <= toksB.length ? allB : allA;
     if (shAll.length >= 2 && shAll[0].length === 1) {
-      return areTokensSimilar(shAll[shAll.length - 1], lgAll[lgAll.length - 1], false)
-        && areTokensSimilar(shAll[0], lgAll[0], true);
+      return areTokensSimilar(shAll[shAll.length - 1], lgAll[lgAll.length - 1], 'relaxed')
+        && areTokensSimilar(shAll[0], lgAll[0], 'nickname');
     }
     const single = shorter[0];
     if (single.length >= 4) {
-      if (areTokensSimilar(single, longer[longer.length - 1], false) || areTokensSimilar(single, longer[0], false)) {
+      if (areTokensSimilar(single, longer[longer.length - 1], 'strict') || areTokensSimilar(single, longer[0], 'strict')) {
         return true;
       }
     }
@@ -9398,25 +9476,41 @@ function areNamesSimilar(rawA, rawB) {
 
   // Kasus 2: Keduanya >= 2 kata bermakna
   if (shorter.length >= 2) {
-    const lastMatch = areTokensSimilar(toksA[toksA.length - 1], toksB[toksB.length - 1], false);
-    if (lastMatch) {
-      if (areTokensSimilar(toksA[0], toksB[0], true)) return true;
-      // Panggilan memakai nama tengah + marga sama (mis: "Vikhtor Otay" vs "Donny Vikhtor Laurens Otay")
+    const firstStrict = areTokensSimilar(toksA[0], toksB[0], 'strict');
+    const lastStrict = areTokensSimilar(toksA[toksA.length - 1], toksB[toksB.length - 1], 'strict');
+
+    // 2a. Marga / nama belakang cocok ketat -> nama depan atau tengah dicek fleksibel (panggilan/singkatan)
+    if (lastStrict) {
+      if (areTokensSimilar(toksA[0], toksB[0], 'nickname')) return true;
       for (let i = 0; i < longer.length - 1; i++) {
-        if (areTokensSimilar(shorter[0], longer[i], true)) return true;
+        if (areTokensSimilar(shorter[0], longer[i], 'nickname')) return true;
       }
       for (let i = 0; i < shorter.length - 1; i++) {
-        if (areTokensSimilar(longer[0], shorter[i], true)) return true;
+        if (areTokensSimilar(longer[0], shorter[i], 'nickname')) return true;
       }
     }
 
-    // Subset penuh semua kata dari nama lebih pendek
+    // 2b. Nama depan cocok ketat -> marga dicek fleksibel (cth: James Wehantouw vs James Wihantow)
+    if (firstStrict) {
+      if (areTokensSimilar(toksA[toksA.length - 1], toksB[toksB.length - 1], 'relaxed')) return true;
+      if (shorter.length >= 2 && longer.length > shorter.length) {
+        if (areTokensSimilar(shorter[1], longer[1], 'strict')) return true;
+      }
+    }
+
+    // 2c. Nama depan & marga sama-sama typo tipis (cth: Jeams Wihantow vs James Wehantouw)
+    if (areTokensSimilar(toksA[0], toksB[0], 'relaxed') && areTokensSimilar(toksA[toksA.length - 1], toksB[toksB.length - 1], 'relaxed')) {
+      return true;
+    }
+
+    // 2d. Subset penuh seluruh kata dari nama lebih pendek (urutan terbalik / nama tengah dihilangkan)
     const used = new Set();
     let matchedCount = 0;
     shorter.forEach((st, idx) => {
       for (let j = 0; j < longer.length; j++) {
         if (used.has(j)) continue;
-        if (areTokensSimilar(st, longer[j], idx === 0 && j === 0)) {
+        const mode = (idx === 0 && j === 0) ? 'nickname' : 'strict';
+        if (areTokensSimilar(st, longer[j], mode)) {
           used.add(j);
           matchedCount++;
           break;
@@ -9424,18 +9518,10 @@ function areNamesSimilar(rawA, rawB) {
       }
     });
     if (matchedCount === shorter.length) return true;
-
-    // Nama tertulis tanpa spasi / gabung
-    const compactA = phA.replace(/\s+/g, '');
-    const compactB = phB.replace(/\s+/g, '');
-    if (Math.min(compactA.length, compactB.length) >= 8 && stringSimilarity(compactA, compactB) >= 0.88) {
-      if (areTokensSimilar(toksA[0], toksB[0], true)) return true;
-    }
   }
 
   return false;
 }
-
 // ==================== MODAL STATUS PENCAIRAN (KELOMPOK & KEGIATAN) ====================
 function syncDisbursementModalUI() {
   const cbYes = document.getElementById('disb-check-yes');
