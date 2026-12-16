@@ -1378,3 +1378,82 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 @media (max-width: 640px) {
   .disb-choice-grid { grid-template-columns: 1fr; }
 }
+
+/* ================= UNIT KERJA PESERTA & PENGURUTAN REKAP ================= */
+.unit-groups-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.unit-group-panel {
+  background: #ffffff;
+  border: 1.5px solid #93c5fd;
+  border-radius: 11px;
+  overflow: hidden;
+}
+.unit-group-panel.unit-group-unassigned {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+.unit-group-panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #eff6ff;
+  border-bottom: 1px solid #bfdbfe;
+  font-weight: 800;
+  font-size: 13px;
+  color: #1e3a8a;
+}
+.unit-group-unassigned .unit-group-panel-head {
+  background: #f1f5f9;
+  border-bottom-color: #e2e8f0;
+  color: #475569;
+}
+.unit-member-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+.unit-member-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 12.8px;
+}
+.unit-member-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.unit-member-select {
+  width: auto !important;
+  min-width: 175px;
+  max-width: 240px;
+  padding: 4px 8px !important;
+  font-size: 12px !important;
+}
+.rekap-unit-tag {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: #e0f2fe;
+  color: #0369a1;
+  margin-left: 6px;
+  vertical-align: middle;
+}
