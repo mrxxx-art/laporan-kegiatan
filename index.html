@@ -591,6 +591,19 @@
                 <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-reports">↻ Refresh</button>
               </div>
             </div>
+          <!-- BAR AKSI REKAP MULTI-KELOMPOK -->
+          <div id="group-rekap-bar" class="group-rekap-bar">
+            <label class="group-check-label">
+              <input type="checkbox" id="check-all-report-groups" class="bulk-checkbox">
+              <span><b>Pilih Semua Kelompok</b></span>
+            </label>
+            <div class="inline-controls">
+              <span class="badge badge-blue" id="selected-groups-count">0 kelompok dipilih</span>
+              <button type="button" class="btn btn-sm btn-success" id="btn-rekap-groups-excel" disabled>📊 Cetak Rekap Excel</button>
+              <button type="button" class="btn btn-sm btn-danger" id="btn-rekap-groups-pdf" disabled>📄 Cetak Rekap PDF</button>
+              <button type="button" class="btn btn-sm btn-outline hidden" id="btn-rekap-groups-clear">Batal Pilih</button>
+            </div>
+          </div>
           <div id="reports-groups-grid" class="report-groups-grid">
             <div class="center muted" style="grid-column:1/-1;padding:20px;">Memuat daftar kelompok kegiatan...</div>
           </div>
@@ -895,7 +908,10 @@
       </div>
 
       <div class="matrix-toolbar">
-        <button type="button" class="btn btn-sm btn-primary" id="btn-matrix-reload-group">🔄 Muat Ulang Daftar Peserta Kelompok (Centang Semua)</button>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-sm btn-primary" id="btn-matrix-reload-group">🔄 Muat Ulang Peserta Kelompok</button>
+          <button type="button" class="btn btn-sm btn-warn" id="btn-matrix-generate-random">🎲 Generate Kegiatan Acak</button>
+        </div>
         <div class="inline-controls">
           <button type="button" class="btn btn-xs btn-outline" id="btn-matrix-check-all">☑️ Centang Semua</button>
           <button type="button" class="btn btn-xs btn-outline" id="btn-matrix-uncheck-all">☐ Kosongkan Semua</button>
@@ -903,7 +919,7 @@
       </div>
 
       <div class="move-info-note" style="margin-bottom:10px;">
-        ℹ️ <b>Cara Pakai:</b> Klik <b>Muat Ulang Daftar Peserta Kelompok</b> agar seluruh peserta terbaru di kelompok langsung tercentang pada semua kegiatan (1–N sesuai urutan tanggal), lalu <b>hapus centang (uncheck)</b> pada kegiatan di mana peserta tersebut tidak ikut terlibat.
+        ℹ️ <b>Cara Pakai:</b> Isi jumlah kegiatan yang diinginkan per orang pada kolom <b>Target Keg.</b> lalu klik <b>🎲 Generate Kegiatan Acak</b> agar sistem otomatis mengacak &amp; membagi rata jumlah peserta tiap kegiatan. Anda tetap bisa mengubah centang secara manual kapan saja sebelum menyimpan.
       </div>
 
       <details class="matrix-legend" id="matrix-activities-legend">
@@ -1066,6 +1082,62 @@
     </div>
   </div>
 
-  <script src="app.js?v=4.23" defer></script>
+  <!-- MODAL KONFIRMASI & PENGATURAN CETAK REKAP MULTI-KELOMPOK -->
+  <div id="modal-rekap-kelompok" class="overlay hidden">
+    <div class="modal-card modal-card-wide card-3d">
+      <div class="card-header">
+        <div>
+          <h3>📊 Pengaturan &amp; Konfirmasi Cetak Rekap Kelompok</h3>
+          <small class="muted" id="rekap-modal-subtitle">-</small>
+        </div>
+        <button type="button" class="btn-xs btn-del" id="btn-close-rekap-modal">✕</button>
+      </div>
+
+      <div class="rekap-modal-body">
+        <!-- 1. NOTIFIKASI KONFIRMASI NAMA MIRIP (MUNCUL OTOMATIS JIKA TERDETEKSI) -->
+        <div id="rekap-duplicates-section" class="rekap-section hidden">
+          <div class="rekap-dup-alert">
+            ⚠️ <b id="rekap-dup-alert-title">Terdeteksi nama yang mirip / berbeda penulisan antar kelompok!</b>
+            <div style="font-size:12px;margin-top:3px;">
+              Pilih nama yang akan digunakan pada hasil cetak agar tidak tertulis ganda. Hapus centang <b>"Gabungkan"</b> jika ternyata orang yang berbeda.
+            </div>
+          </div>
+          <div id="rekap-duplicates-list" class="rekap-dup-list"></div>
+        </div>
+
+        <!-- 2. ATUR URUTAN KELOMPOK (KOLOM OUTPUT) -->
+        <div class="rekap-section">
+          <div class="sub-header">
+            <label>1. Urutan Kelompok Kegiatan yang Dicetak (Kolom Kiri ➜ Kanan)</label>
+            <small class="muted">Hanya kelompok yang dicentang yang akan tampil di output</small>
+          </div>
+          <div id="rekap-groups-order-list" class="rekap-order-list"></div>
+        </div>
+
+        <!-- 3. ATUR URUTAN DAFTAR NAMA (BARIS OUTPUT) -->
+        <div class="rekap-section">
+          <div class="sub-header">
+            <label>2. Urutan Daftar Nama Peserta (<span id="rekap-names-count">0</span> Orang)</label>
+            <div class="inline-controls">
+              <button type="button" class="btn btn-xs btn-outline" id="btn-rekap-sort-az">Urut A–Z</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-rekap-sort-total">Total Terbesar</button>
+              <button type="button" class="btn btn-xs btn-outline" id="btn-rekap-sort-orig">Urutan Asli</button>
+            </div>
+          </div>
+          <div id="rekap-names-order-list" class="rekap-order-list rekap-order-list-scroll"></div>
+        </div>
+      </div>
+
+      <div class="form-footer-bar" style="justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
+        <span class="muted" id="rekap-summary-info" style="font-size:12.5px;font-weight:600;"></span>
+        <div class="inline-controls">
+          <button type="button" class="btn btn-outline" id="btn-cancel-rekap-modal">Batal</button>
+          <button type="button" class="btn btn-success" id="btn-rekap-export-excel">📊 Cetak Excel (.xlsx)</button>
+          <button type="button" class="btn btn-danger" id="btn-rekap-export-pdf">📄 Cetak PDF (.pdf)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script src="app.js?v=4.24" defer></script>
 </body>
 </html>
