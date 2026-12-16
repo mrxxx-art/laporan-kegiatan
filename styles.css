@@ -1457,3 +1457,76 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
   margin-left: 6px;
   vertical-align: middle;
 }
+
+/* ================= UBAH URUTAN PESERTA (DRAG & TOMBOL ATAS/BAWAH) ================= */
+.row-no-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.drag-handle {
+  cursor: grab;
+  color: #64748b;
+  font-weight: 800;
+  font-size: 13px;
+  line-height: 1;
+  user-select: none;
+  padding: 2px 3px;
+  border-radius: 4px;
+}
+.drag-handle:hover {
+  background: #e2e8f0;
+  color: #1e3a8a;
+}
+.drag-handle:active {
+  cursor: grabbing;
+}
+tr.row-dragging {
+  opacity: 0.55;
+  background: #dbeafe !important;
+}
+.row-order-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.row-order-actions .btn-xs {
+  padding: 4px 6px;
+  line-height: 1;
+}
+.row-order-actions button:disabled,
+.matrix-order-btns button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+/* Penyesuaian lebar kolom sticky pada Modal Matriks Edit Peserta */
+.matrix-table .col-sticky-name {
+  width: 268px;
+  min-width: 268px;
+  max-width: 268px;
+}
+.matrix-table .col-sticky-target {
+  left: 308px;
+}
+.matrix-name-cell {
+  align-items: center;
+}
+.matrix-name-meta {
+  flex: 1 1 auto;
+}
+.matrix-order-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.matrix-order-btns .btn-xs {
+  padding: 2px 5px;
+  font-size: 10.5px;
+  line-height: 1;
+  box-shadow: none;
+}
