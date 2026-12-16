@@ -9212,7 +9212,798 @@ function phoneticFoldIndo(str) {
     .replace(/oe/g, 'u')
     .replace(/dj/g, 'j')
     .replace(/tj/g, 'c')
-    .replace(/([a
+    .replace(/([a-z])h/g, '$1')
+    .replace(/([a-z])\1+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function levenshteinDistance(a, b) {
+  const s = String(a || '');
+  const t = String(b || '');
+  const m = s.length, n = t.length;
+  if (!m) return n;
+  if (!n) return m;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function stringSimilarity(a, b) {
+  const s = String(a || ''), t = String(b || '');
+  const maxLen = Math.max(s.length, t.length);
+  if (!maxLen) return 1;
+  return 1 - (levenshteinDistance(s, t) / maxLen);
+}
+
+function areTokensSimilar(t1, t2, allowPrefix = false) {
+  if (!t1 || !t2) return false;
+  if (t1 === t2) return true;
+  const p1 = phoneticFoldIndo(t1);
+  const p2 = phoneticFoldIndo(t2);
+  if (p1 && p1 === p2) return true;
+  const minLen = Math.min(t1.length, t2.length);
+  if (minLen >= 4) {
+    if (stringSimilarity(t1, t2) >= 0.78 || stringSimilarity(p1, p2) >= 0.80) return true;
+    if (allowPrefix && (p1.startsWith(p2) || p2.startsWith(p1))) return true;
+  }
+  return false;
+}
+
+function areNamesSimilar(rawA, rawB) {
+  const baseA = stripNameTitlesAndPunct(rawA);
+  const baseB = stripNameTitlesAndPunct(rawB);
+  if (!baseA || !baseB) return false;
+  if (baseA === baseB) return true;
+
+  const phA = phoneticFoldIndo(baseA);
+  const phB = phoneticFoldIndo(baseB);
+  if (phA && phA === phB) return true;
+
+  const minChars = Math.min(baseA.length, baseB.length);
+  if (minChars >= 5 && Math.max(stringSimilarity(baseA, baseB), stringSimilarity(phA, phB)) >= 0.76) {
+    return true;
+  }
+
+  const toksA = baseA.split(' ').filter(t => t.length >= 2);
+  const toksB = baseB.split(' ').filter(t => t.length >= 2);
+  if (!toksA.length || !toksB.length) return false;
+
+  const shorter = toksA.length <= toksB.length ? toksA : toksB;
+  const longer = toksA.length <= toksB.length ? toksB : toksA;
+
+  if (shorter.length === 1 && longer.length >= 2) {
+    const single = shorter[0];
+    if (single.length >= 4) {
+      const lastLong = longer[longer.length - 1];
+      const firstLong = longer[0];
+      if (areTokensSimilar(single, lastLong, false) || areTokensSimilar(single, firstLong, false)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (shorter.length >= 2) {
+    const used = new Set();
+    let matchedCount = 0;
+    shorter.forEach((st, idx) => {
+      const isFirstWord = idx === 0;
+      for (let j = 0; j < longer.length; j++) {
+        if (used.has(j)) continue;
+        if (areTokensSimilar(st, longer[j], isFirstWord && j === 0)) {
+          used.add(j);
+          matchedCount++;
+          break;
+        }
+      }
+    });
+    if (matchedCount === shorter.length) return true;
+
+    const lastA = toksA[toksA.length - 1];
+    const lastB = toksB[toksB.length - 1];
+    if (areTokensSimilar(lastA, lastB, false)) {
+      const firstA = toksA[0];
+      const firstB = toksB[0];
+      if (areTokensSimilar(firstA, firstB, true) || stringSimilarity(phoneticFoldIndo(firstA), phoneticFoldIndo(firstB)) >= 0.65) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function buildRekapNameClusters(groupsData) {
+  const variantMap = new Map();
+  groupsData.forEach((g, gIdx) => {
+    g.payrollRows.forEach(pr => {
+      const disp = String(pr.nama || '').replace(/\s+/g, ' ').trim();
+      const exactKey = disp.toLowerCase();
+      if (!exactKey) return;
+      if (!variantMap.has(exactKey)) {
+        variantMap.set(exactKey, {
+          exactKey,
+          rawName: disp,
+          totalKotor: 0,
+          totalBersih: 0,
+          groupSet: new Set()
+        });
+      }
+      const v = variantMap.get(exactKey);
+      v.totalKotor += Number(pr.kotor || 0);
+      v.totalBersih += Number(pr.bersih || 0);
+      v.groupSet.add(gIdx);
+    });
+  });
+
+  const variants = Array.from(variantMap.values());
+  const n = variants.length;
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const find = (x) => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+  const union = (a, b) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (areNamesSimilar(variants[i].rawName, variants[j].rawName)) {
+        union(i, j);
+      }
+    }
+  }
+
+  const clusterGroups = new Map();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    if (!clusterGroups.has(root)) clusterGroups.set(root, []);
+    clusterGroups.get(root).push(variants[i]);
+  }
+
+  const clusters = [];
+  let idx = 0;
+  clusterGroups.forEach(list => {
+    const sortedPref = list.slice().sort((a, b) => {
+      if (b.groupSet.size !== a.groupSet.size) return b.groupSet.size - a.groupSet.size;
+      return b.rawName.length - a.rawName.length;
+    });
+    clusters.push({
+      id: 'cl_' + (idx++),
+      isDuplicateGroup: list.length > 1,
+      merge: true,
+      selectedName: sortedPref[0].rawName,
+      variants: list
+    });
+  });
+
+  return clusters;
+}
+
+function openMultiGroupRekapModal(preferredFormat = 'excel') {
+  const allGroups = buildReportGroupsSummary();
+  const checkedGroups = allGroups.filter(g => STATE.selectedReportGroupKeys.has(g.key));
+
+  if (!checkedGroups.length) {
+    return showToast('Centang minimal 1 kelompok kegiatan terlebih dahulu.', 'warn');
+  }
+
+  const groupsData = checkedGroups.map(g => {
+    const payrollRows = g.reports.length ? computePayrollRows(g.reports, true, g.masterPeserta || []) : [];
+    const byExactName = new Map();
+    payrollRows.forEach(pr => {
+      const k = String(pr.nama || '').replace(/\s+/g, ' ').trim().toLowerCase();
+      if (!k) return;
+      const cur = byExactName.get(k) || { kotor: 0, bersih: 0 };
+      cur.kotor += Number(pr.kotor || 0);
+      cur.bersih += Number(pr.bersih || 0);
+      byExactName.set(k, cur);
+    });
+    return {
+      key: g.key,
+      groupId: g.groupId,
+      title: g.judulSk || g.nomorSk || '(Tanpa Judul Kelompok)',
+      nomorSk: g.nomorSk || '-',
+      reportCount: g.reports.length,
+      payrollRows,
+      byExactName
+    };
+  });
+
+  const clusters = buildRekapNameClusters(groupsData);
+  if (!clusters.length) {
+    return showToast('Belum ada data peserta pada kelompok yang dicentang.', 'warn');
+  }
+
+  STATE.rekapModalState = {
+    preferredFormat,
+    groups: groupsData,
+    clusters,
+    orderedRowIds: []
+  };
+
+  rebuildRekapRowOrder(true);
+  renderRekapModalAll();
+  document.getElementById('modal-rekap-kelompok').classList.remove('hidden');
+}
+
+function closeMultiGroupRekapModal() {
+  document.getElementById('modal-rekap-kelompok').classList.add('hidden');
+  STATE.rekapModalState = null;
+}
+
+function computeRekapRowsMap() {
+  const st = STATE.rekapModalState;
+  if (!st) return new Map();
+  const map = new Map();
+
+  st.clusters.forEach(cl => {
+    if (cl.merge || cl.variants.length === 1) {
+      const exactKeys = cl.variants.map(v => v.exactKey);
+      let totK = 0, totB = 0;
+      const perGroup = st.groups.map(g => {
+        let gk = 0, gb = 0;
+        exactKeys.forEach(ek => {
+          const hit = g.byExactName.get(ek);
+          if (hit) { gk += hit.kotor; gb += hit.bersih; }
+        });
+        totK += gk;
+        totB += gb;
+        return { kotor: gk, bersih: gb };
+      });
+      map.set(cl.id, {
+        rowId: cl.id,
+        name: cl.selectedName,
+        perGroup,
+        totalKotor: totK,
+        totalBersih: totB,
+        mergedCount: cl.variants.length
+      });
+    } else {
+      cl.variants.forEach((v, vi) => {
+        const rid = `${cl.id}__${vi}`;
+        let totK = 0, totB = 0;
+        const perGroup = st.groups.map(g => {
+          const hit = g.byExactName.get(v.exactKey);
+          const gk = hit ? hit.kotor : 0;
+          const gb = hit ? hit.bersih : 0;
+          totK += gk;
+          totB += gb;
+          return { kotor: gk, bersih: gb };
+        });
+        map.set(rid, {
+          rowId: rid,
+          name: v.rawName,
+          perGroup,
+          totalKotor: totK,
+          totalBersih: totB,
+          mergedCount: 1
+        });
+      });
+    }
+  });
+
+  return map;
+}
+
+function rebuildRekapRowOrder(resetOrder = false) {
+  const st = STATE.rekapModalState;
+  if (!st) return;
+  const rowsMap = computeRekapRowsMap();
+  const validIds = Array.from(rowsMap.keys());
+
+  if (resetOrder || !st.orderedRowIds.length) {
+    st.orderedRowIds = validIds;
+    return;
+  }
+
+  const kept = st.orderedRowIds.filter(id => rowsMap.has(id));
+  const keptSet = new Set(kept);
+  validIds.forEach(id => {
+    if (!keptSet.has(id)) kept.push(id);
+  });
+  st.orderedRowIds = kept;
+}
+
+function renderRekapModalAll() {
+  const st = STATE.rekapModalState;
+  if (!st) return;
+
+  const dupClusters = st.clusters.filter(c => c.isDuplicateGroup);
+  document.getElementById('rekap-modal-subtitle').textContent =
+    `${st.groups.length} Kelompok terpilih` +
+    (dupClusters.length ? ` • ${dupClusters.length} grup nama mirip terdeteksi` : ' • Tidak ada nama mirip/ganda');
+
+  renderRekapDuplicatesSection();
+  renderRekapGroupsOrder();
+  renderRekapNamesOrder();
+}
+
+function renderRekapDuplicatesSection() {
+  const st = STATE.rekapModalState;
+  const sec = document.getElementById('rekap-duplicates-section');
+  const listEl = document.getElementById('rekap-duplicates-list');
+  const titleEl = document.getElementById('rekap-dup-alert-title');
+  if (!st || !sec || !listEl) return;
+
+  const dupClusters = st.clusters.filter(c => c.isDuplicateGroup);
+  if (!dupClusters.length) {
+    sec.classList.add('hidden');
+    listEl.innerHTML = '';
+    return;
+  }
+
+  sec.classList.remove('hidden');
+  titleEl.textContent = `Terdeteksi ${dupClusters.length} grup nama yang mirip / berbeda penulisan!`;
+  listEl.innerHTML = '';
+
+  dupClusters.forEach((cl, idx) => {
+    const card = document.createElement('div');
+    card.className = 'rekap-dup-card';
+    card.innerHTML = `
+      <div class="rekap-dup-head">
+        <strong>Grup Nama Mirip #${idx + 1} (${cl.variants.length} variasi ditemukan)</strong>
+        <label class="group-check-label" style="font-size:12px;">
+          <input type="checkbox" class="bulk-checkbox dup-merge-cb" ${cl.merge ? 'checked' : ''}>
+          <span>Gabungkan menjadi 1 baris</span>
+        </label>
+      </div>
+      <div class="rekap-variant-list ${cl.merge ? '' : 'hidden'}"></div>
+    `;
+
+    const varWrap = card.querySelector('.rekap-variant-list');
+    cl.variants.forEach(v => {
+      const lbl = document.createElement('label');
+      lbl.className = 'rekap-variant-opt';
+      lbl.innerHTML = `
+        <input type="radio" name="rekap_pick_${escapeHtml(cl.id)}" value="${escapeHtml(v.rawName)}" ${cl.selectedName === v.rawName ? 'checked' : ''}>
+        <span>${escapeHtml(v.rawName)} <small class="muted">(${v.groupSet.size} klp)</small></span>
+      `;
+      lbl.querySelector('input').addEventListener('change', () => {
+        cl.selectedName = v.rawName;
+        renderRekapNamesOrder();
+      });
+      varWrap.appendChild(lbl);
+    });
+
+    card.querySelector('.dup-merge-cb').addEventListener('change', (e) => {
+      cl.merge = e.target.checked;
+      varWrap.classList.toggle('hidden', !cl.merge);
+      rebuildRekapRowOrder(false);
+      renderRekapNamesOrder();
+    });
+
+    listEl.appendChild(card);
+  });
+}
+
+function renderRekapGroupsOrder() {
+  const st = STATE.rekapModalState;
+  const box = document.getElementById('rekap-groups-order-list');
+  if (!st || !box) return;
+  box.innerHTML = '';
+
+  st.groups.forEach((g, idx) => {
+    const row = document.createElement('div');
+    row.className = 'rekap-order-item';
+    row.innerHTML = `
+      <div class="rekap-order-item-left">
+        <span class="rekap-order-num">${idx + 1}</span>
+        <div>
+          <div class="rekap-order-title">${escapeHtml(g.title)}</div>
+          <small class="muted">SK: ${escapeHtml(g.nomorSk)} • ${g.reportCount} kegiatan</small>
+        </div>
+      </div>
+      <div class="inline-controls" style="gap:4px;">
+        <button type="button" class="btn btn-xs btn-outline btn-grp-up" ${idx === 0 ? 'disabled' : ''} title="Geser ke Kiri / Atas">↑</button>
+        <button type="button" class="btn btn-xs btn-outline btn-grp-dn" ${idx === st.groups.length - 1 ? 'disabled' : ''} title="Geser ke Kanan / Bawah">↓</button>
+      </div>
+    `;
+    row.querySelector('.btn-grp-up').onclick = () => {
+      if (idx === 0) return;
+      [st.groups[idx - 1], st.groups[idx]] = [st.groups[idx], st.groups[idx - 1]];
+      renderRekapGroupsOrder();
+      renderRekapNamesOrder();
+    };
+    row.querySelector('.btn-grp-dn').onclick = () => {
+      if (idx >= st.groups.length - 1) return;
+      [st.groups[idx + 1], st.groups[idx]] = [st.groups[idx], st.groups[idx + 1]];
+      renderRekapGroupsOrder();
+      renderRekapNamesOrder();
+    };
+    box.appendChild(row);
+  });
+}
+
+function renderRekapNamesOrder() {
+  const st = STATE.rekapModalState;
+  const box = document.getElementById('rekap-names-order-list');
+  const cntEl = document.getElementById('rekap-names-count');
+  const sumEl = document.getElementById('rekap-summary-info');
+  if (!st || !box) return;
+
+  const rowsMap = computeRekapRowsMap();
+  const rows = st.orderedRowIds.map(id => rowsMap.get(id)).filter(Boolean);
+
+  if (cntEl) cntEl.textContent = String(rows.length);
+  const grandKotor = rows.reduce((a, r) => a + r.totalKotor, 0);
+  const grandBersih = rows.reduce((a, r) => a + r.totalBersih, 0);
+  if (sumEl) {
+    sumEl.textContent = `${rows.length} Orang × ${st.groups.length} Kelompok • Total Kotor: Rp ${formatRupiah(grandKotor)} | Bersih: Rp ${formatRupiah(grandBersih)}`;
+  }
+
+  box.innerHTML = '';
+  rows.forEach((r, idx) => {
+    const item = document.createElement('div');
+    item.className = 'rekap-order-item';
+    const mergeTag = r.mergedCount > 1 ? ` <span class="badge badge-green" style="font-size:10px;">Gabungan ${r.mergedCount}</span>` : '';
+    item.innerHTML = `
+      <div class="rekap-order-item-left">
+        <span class="rekap-order-num">${idx + 1}</span>
+        <div class="rekap-order-title">${escapeHtml(r.name)}${mergeTag}</div>
+      </div>
+      <div class="inline-controls" style="gap:8px;">
+        <span class="rekap-order-meta">Kotor: <b>Rp ${formatRupiah(r.totalKotor)}</b> • Bersih: <b>Rp ${formatRupiah(r.totalBersih)}</b></span>
+        <div class="inline-controls" style="gap:4px;">
+          <button type="button" class="btn btn-xs btn-outline btn-nm-up" ${idx === 0 ? 'disabled' : ''} title="Geser ke Atas">↑</button>
+          <button type="button" class="btn btn-xs btn-outline btn-nm-dn" ${idx === rows.length - 1 ? 'disabled' : ''} title="Geser ke Bawah">↓</button>
+        </div>
+      </div>
+    `;
+    item.querySelector('.btn-nm-up').onclick = () => {
+      if (idx === 0) return;
+      [st.orderedRowIds[idx - 1], st.orderedRowIds[idx]] = [st.orderedRowIds[idx], st.orderedRowIds[idx - 1]];
+      renderRekapNamesOrder();
+    };
+    item.querySelector('.btn-nm-dn').onclick = () => {
+      if (idx >= rows.length - 1) return;
+      [st.orderedRowIds[idx + 1], st.orderedRowIds[idx]] = [st.orderedRowIds[idx], st.orderedRowIds[idx + 1]];
+      renderRekapNamesOrder();
+    };
+    box.appendChild(item);
+  });
+}
+
+function sortRekapNames(mode) {
+  const st = STATE.rekapModalState;
+  if (!st) return;
+  const rowsMap = computeRekapRowsMap();
+  if (mode === 'orig') {
+    rebuildRekapRowOrder(true);
+  } else if (mode === 'az') {
+    st.orderedRowIds.sort((a, b) => {
+      const ra = rowsMap.get(a), rb = rowsMap.get(b);
+      return String(ra ? ra.name : '').localeCompare(String(rb ? rb.name : ''), 'id');
+    });
+  } else if (mode === 'total') {
+    st.orderedRowIds.sort((a, b) => {
+      const ra = rowsMap.get(a), rb = rowsMap.get(b);
+      return Number(rb ? rb.totalBersih : 0) - Number(ra ? ra.totalBersih : 0);
+    });
+  }
+  renderRekapNamesOrder();
+}
+
+function colNumToExcelLetter(colNum) {
+  let s = '';
+  let n = colNum;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    s = String.fromCharCode(65 + rem) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+async function executeMultiGroupRekapExport(format) {
+  const st = STATE.rekapModalState;
+  if (!st) return;
+  const rowsMap = computeRekapRowsMap();
+  const finalRows = st.orderedRowIds.map(id => rowsMap.get(id)).filter(Boolean);
+  if (!finalRows.length) return showToast('Tidak ada data peserta untuk dicetak.', 'warn');
+
+  const exportData = {
+    groups: st.groups,
+    rows: finalRows
+  };
+
+  setLoading(true, `Menyusun Rekap Multi-Kelompok (${format.toUpperCase()})...`);
+  try {
+    if (format === 'excel') await generateMultiGroupRekapExcel(exportData);
+    else generateMultiGroupRekapPDF(exportData);
+
+    await logClientActivity(
+      'CETAK_REKAP_KELOMPOK',
+      'KELOMPOK',
+      '',
+      `${st.groups.length} Kelompok (${finalRows.length} Peserta)`,
+      `Cetak Rekap Multi-Kelompok format ${format.toUpperCase()}`
+    );
+    showToast(`Rekap ${st.groups.length} kelompok berhasil dicetak ke ${format.toUpperCase()}!`, 'success');
+  } catch (err) {
+    showToast('Gagal mencetak Rekap Kelompok: ' + err.message, 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function generateMultiGroupRekapExcel(exportData) {
+  if (!window.ExcelJS) throw new Error('Library Excel belum termuat.');
+  const { groups, rows } = exportData;
+  const K = groups.length;
+  const totalCols = 1 + K * 2 + 2;
+  const totKotorCol = 2 + K * 2;
+  const totBersihCol = 3 + K * 2;
+  const lastColLetter = colNumToExcelLetter(totalCols);
+
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Rekap Kegiatan', {
+    pageSetup: {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      printTitlesRow: '1:3',
+      margins: { left: 0.35, right: 0.35, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
+    }
+  });
+
+  const thin = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } };
+  const blueFill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFB4C6E7' } };
+  const rpFmt = '_-"Rp"* #,##0_-;\\-"Rp"* #,##0_-;_-"Rp"* "-"_-;_-@_-';
+
+  const colDefs = [{ width: 37 }];
+  for (let i = 0; i < K; i++) {
+    colDefs.push({ width: 16.5 }, { width: 16.5 });
+  }
+  colDefs.push({ width: 18 }, { width: 19.5 });
+  ws.columns = colDefs;
+
+  ws.mergeCells('A1:A3');
+  ws.mergeCells(`B1:${lastColLetter}1`);
+  ws.getCell('A1').value = 'NAMA';
+  ws.getCell('B1').value = 'KEGIATAN';
+
+  ws.getRow(1).height = 24;
+  ws.getRow(2).height = 46;
+  ws.getRow(3).height = 30;
+
+  groups.forEach((g, gi) => {
+    const c1 = 2 + gi * 2;
+    const c2 = c1 + 1;
+    ws.mergeCells(2, c1, 2, c2);
+    ws.getCell(2, c1).value = g.title;
+    ws.getCell(3, c1).value = 'JUMLAH KOTOR';
+    ws.getCell(3, c2).value = 'JUMLAH BERSIH';
+  });
+
+  ws.mergeCells(2, totKotorCol, 2, totBersihCol);
+  ws.getCell(2, totKotorCol).value = 'TOTAL';
+  ws.getCell(3, totKotorCol).value = 'JUMLAH KOTOR';
+  ws.getCell(3, totBersihCol).value = 'JUMLAH BERSIH';
+
+  for (let r = 1; r <= 3; r++) {
+    for (let c = 1; c <= totalCols; c++) {
+      const cell = ws.getCell(r, c);
+      cell.font = { name: 'Times New Roman', size: 11, bold: true };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      cell.border = thin;
+      if (r >= 2 && c >= totKotorCol) {
+        cell.fill = blueFill;
+      }
+    }
+  }
+
+  const startRow = 4;
+  const colSums = new Array(totalCols + 1).fill(0);
+
+  rows.forEach((rowObj, ri) => {
+    const rn = startRow + ri;
+    const row = ws.getRow(rn);
+    row.height = 22;
+
+    const cName = row.getCell(1);
+    cName.value = rowObj.name;
+    cName.font = { name: 'Times New Roman', size: 12, bold: false };
+    cName.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+    cName.border = thin;
+
+    const kotorRefs = [];
+    const bersihRefs = [];
+
+    groups.forEach((_, gi) => {
+      const c1 = 2 + gi * 2;
+      const c2 = c1 + 1;
+      const valK = Number((rowObj.perGroup[gi] && rowObj.perGroup[gi].kotor) || 0);
+      const valB = Number((rowObj.perGroup[gi] && rowObj.perGroup[gi].bersih) || 0);
+
+      colSums[c1] += valK;
+      colSums[c2] += valB;
+
+      const cellK = row.getCell(c1);
+      cellK.value = valK;
+      cellK.font = { name: 'Times New Roman', size: 11, bold: false };
+      cellK.alignment = { vertical: 'middle' };
+      cellK.numFmt = rpFmt;
+      cellK.border = thin;
+
+      const cellB = row.getCell(c2);
+      cellB.value = valB;
+      cellB.font = { name: 'Times New Roman', size: 11, bold: false };
+      cellB.alignment = { vertical: 'middle' };
+      cellB.numFmt = rpFmt;
+      cellB.border = thin;
+
+      kotorRefs.push(`${colNumToExcelLetter(c1)}${rn}`);
+      bersihRefs.push(`${colNumToExcelLetter(c2)}${rn}`);
+    });
+
+    colSums[totKotorCol] += rowObj.totalKotor;
+    colSums[totBersihCol] += rowObj.totalBersih;
+
+    const cellTotK = row.getCell(totKotorCol);
+    cellTotK.value = { formula: kotorRefs.join('+'), result: rowObj.totalKotor };
+    cellTotK.font = { name: 'Times New Roman', size: 11, bold: true };
+    cellTotK.alignment = { vertical: 'middle' };
+    cellTotK.fill = blueFill;
+    cellTotK.numFmt = rpFmt;
+    cellTotK.border = thin;
+
+    const cellTotB = row.getCell(totBersihCol);
+    cellTotB.value = { formula: bersihRefs.join('+'), result: rowObj.totalBersih };
+    cellTotB.font = { name: 'Times New Roman', size: 11, bold: true };
+    cellTotB.alignment = { vertical: 'middle' };
+    cellTotB.fill = blueFill;
+    cellTotB.numFmt = rpFmt;
+    cellTotB.border = thin;
+  });
+
+  const lastDataRow = startRow + rows.length - 1;
+  const totalRowNum = lastDataRow + 1;
+  const totRow = ws.getRow(totalRowNum);
+  totRow.height = 24;
+
+  const totLblCell = totRow.getCell(1);
+  totLblCell.value = 'TOTAL';
+  totLblCell.font = { name: 'Times New Roman', size: 12, bold: true };
+  totLblCell.alignment = { horizontal: 'left', vertical: 'middle' };
+  totLblCell.fill = blueFill;
+  totLblCell.border = thin;
+
+  for (let c = 2; c <= totalCols; c++) {
+    const colL = colNumToExcelLetter(c);
+    const cell = totRow.getCell(c);
+    cell.value = { formula: `SUM(${colL}${startRow}:${colL}${lastDataRow})`, result: colSums[c] };
+    cell.font = { name: 'Times New Roman', size: 12, bold: true, italic: true };
+    cell.alignment = { vertical: 'middle' };
+    cell.fill = blueFill;
+    cell.numFmt = rpFmt;
+    cell.border = thin;
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  const stamp = normalizeIsoDate(new Date()) || STATE.selectedYear;
+  downloadBlob(
+    new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+    `Rekap_Kegiatan_${K}_Kelompok_${stamp}.xlsx`
+  );
+}
+
+function generateMultiGroupRekapPDF(exportData) {
+  const { jsPDF } = window.jspdf;
+  const { groups, rows } = exportData;
+  const K = groups.length;
+  const totalCols = 1 + K * 2 + 2;
+  const blueRgb = [180, 198, 231];
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const mL = 10, mR = 10;
+  const tableW = 297 - mL - mR;
+
+  let fontSize = 8.5;
+  let cellPad = 1.8;
+  if (K >= 9) { fontSize = 5.6; cellPad = 1.0; }
+  else if (K >= 7) { fontSize = 6.3; cellPad = 1.2; }
+  else if (K >= 5) { fontSize = 7.2; cellPad = 1.4; }
+  else if (K >= 4) { fontSize = 7.8; cellPad = 1.6; }
+
+  const fmtRpPdf = (val) => (Number(val || 0) > 0 ? `Rp ${formatRupiah(val)}` : 'Rp -');
+
+  const headRow1 = [
+    { content: 'NAMA', rowSpan: 3, styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: [255, 255, 255] } },
+    { content: 'KEGIATAN', colSpan: K * 2 + 2, styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: [255, 255, 255] } }
+  ];
+
+  const headRow2 = [];
+  const headRow3 = [];
+  groups.forEach(g => {
+    headRow2.push({ content: g.title, colSpan: 2, styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: [255, 255, 255] } });
+    headRow3.push({ content: 'JUMLAH KOTOR', styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: [255, 255, 255] } });
+    headRow3.push({ content: 'JUMLAH BERSIH', styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: [255, 255, 255] } });
+  });
+
+  headRow2.push({ content: 'TOTAL', colSpan: 2, styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: blueRgb } });
+  headRow3.push({ content: 'JUMLAH KOTOR', styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: blueRgb } });
+  headRow3.push({ content: 'JUMLAH BERSIH', styles: { halign: 'center', valign: 'middle', fontStyle: 'bold', fillColor: blueRgb } });
+
+  const colSums = new Array(totalCols).fill(0);
+  const body = [];
+
+  rows.forEach(rowObj => {
+    const tr = [
+      { content: rowObj.name, styles: { halign: 'left', valign: 'middle', fontStyle: 'normal' } }
+    ];
+    groups.forEach((_, gi) => {
+      const valK = Number((rowObj.perGroup[gi] && rowObj.perGroup[gi].kotor) || 0);
+      const valB = Number((rowObj.perGroup[gi] && rowObj.perGroup[gi].bersih) || 0);
+      const c1 = 1 + gi * 2;
+      const c2 = c1 + 1;
+      colSums[c1] += valK;
+      colSums[c2] += valB;
+      tr.push({ content: fmtRpPdf(valK), styles: { halign: 'right', valign: 'middle' } });
+      tr.push({ content: fmtRpPdf(valB), styles: { halign: 'right', valign: 'middle' } });
+    });
+
+    const totKIdx = 1 + K * 2;
+    const totBIdx = totKIdx + 1;
+    colSums[totKIdx] += rowObj.totalKotor;
+    colSums[totBIdx] += rowObj.totalBersih;
+
+    tr.push({ content: fmtRpPdf(rowObj.totalKotor), styles: { halign: 'right', valign: 'middle', fontStyle: 'bold', fillColor: blueRgb } });
+    tr.push({ content: fmtRpPdf(rowObj.totalBersih), styles: { halign: 'right', valign: 'middle', fontStyle: 'bold', fillColor: blueRgb } });
+    body.push(tr);
+  });
+
+  const totalTr = [
+    { content: 'TOTAL', styles: { halign: 'left', valign: 'middle', fontStyle: 'bold', fillColor: blueRgb } }
+  ];
+  for (let c = 1; c < totalCols; c++) {
+    totalTr.push({
+      content: fmtRpPdf(colSums[c]),
+      styles: { halign: 'right', valign: 'middle', fontStyle: 'bolditalic', fillColor: blueRgb }
+    });
+  }
+  body.push(totalTr);
+
+  const nameColW = Math.max(36, Math.min(62, tableW * (K >= 7 ? 0.17 : 0.22)));
+  const numColsCount = totalCols - 1;
+  const numColW = (tableW - nameColW) / numColsCount;
+  const columnStyles = { 0: { cellWidth: nameColW } };
+  for (let c = 1; c < totalCols; c++) {
+    columnStyles[c] = { cellWidth: numColW };
+  }
+
+  doc.autoTable({
+    startY: 10,
+    showHead: 'everyPage',
+    head: [headRow1, headRow2, headRow3],
+    body,
+    theme: 'grid',
+    tableWidth: tableW,
+    styles: {
+      font: 'times',
+      fontSize,
+      cellPadding: cellPad,
+      textColor: 15,
+      lineColor: 40,
+      lineWidth: 0.22,
+      overflow: 'linebreak'
+    },
+    columnStyles,
+    margin: { top: 10, left: mL, right: mR, bottom: 10 }
+  });
+
+  const stamp = normalizeIsoDate(new Date()) || STATE.selectedYear;
+  doc.save(`Rekap_Kegiatan_${K}_Kelompok_${stamp}.pdf`);
+}
 // ==================== ADMIN KELOLA USER & GANTI PASSWORD ====================
 async function loadUsersList(silent = false) {
   if (!silent) setLoading(true, 'Memuat daftar akun...');
@@ -9293,6 +10084,7 @@ BUKA_KUNCI_KELOMPOK: { label: 'Buka Kunci Kelompok', badge: 'badge-blue', cat: '
   CETAK_DAFTAR_HADIR: { label: 'Cetak Daftar Hadir', badge: 'badge-purple', cat: 'CETAK' },
   CETAK_DAFTAR_BAYAR: { label: 'Cetak Daftar Bayar', badge: 'badge-purple', cat: 'CETAK' },
   CETAK_DAFTAR_BAYAR_KELOMPOK: { label: 'Bayar Kelompok', badge: 'badge-purple', cat: 'CETAK' },
+   CETAK_REKAP_KELOMPOK: { label: 'Cetak Rekap Kelompok', badge: 'badge-purple', cat: 'CETAK' },
   TAMBAH_UNIT: { label: 'Tambah Unit', badge: 'badge-green', cat: 'ADMIN' },
   HAPUS_UNIT: { label: 'Hapus Unit', badge: 'badge-red', cat: 'ADMIN' },
   TAMBAH_USER: { label: 'Tambah Akun', badge: 'badge-green', cat: 'ADMIN' },
@@ -10052,6 +10844,39 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-matrix-reload-group').addEventListener('click', reloadMatrixFromGroupMaster);
   document.getElementById('btn-matrix-check-all').addEventListener('click', () => toggleAllMatrixChecks(true));
   document.getElementById('btn-matrix-uncheck-all').addEventListener('click', () => toggleAllMatrixChecks(false));
+   // Generator Acak Kegiatan pada Matriks Edit Peserta
+  document.getElementById('btn-matrix-generate-random').addEventListener('click', generateRandomBalancedMatrix);
+
+  // Checklist Multi-Kelompok & Modal Rekap Excel / PDF (Daftar Laporan)
+  document.getElementById('check-all-report-groups').addEventListener('change', (e) => {
+    const val = e.target.checked;
+    document.querySelectorAll('#reports-groups-grid .group-rekap-check').forEach(cb => {
+      cb.checked = val;
+      const gkey = cb.dataset.gkey;
+      const card = cb.closest('.report-group-card');
+      if (val) {
+        STATE.selectedReportGroupKeys.add(gkey);
+        if (card) card.classList.add('group-card-selected');
+      } else {
+        STATE.selectedReportGroupKeys.delete(gkey);
+        if (card) card.classList.remove('group-card-selected');
+      }
+    });
+    updateGroupRekapBar();
+  });
+  document.getElementById('btn-rekap-groups-clear').addEventListener('click', () => {
+    STATE.selectedReportGroupKeys.clear();
+    renderDaftarLaporanGroups();
+  });
+  document.getElementById('btn-rekap-groups-excel').addEventListener('click', () => openMultiGroupRekapModal('excel'));
+  document.getElementById('btn-rekap-groups-pdf').addEventListener('click', () => openMultiGroupRekapModal('pdf'));
+  document.getElementById('btn-close-rekap-modal').addEventListener('click', closeMultiGroupRekapModal);
+  document.getElementById('btn-cancel-rekap-modal').addEventListener('click', closeMultiGroupRekapModal);
+  document.getElementById('btn-rekap-sort-az').addEventListener('click', () => sortRekapNames('az'));
+  document.getElementById('btn-rekap-sort-total').addEventListener('click', () => sortRekapNames('total'));
+  document.getElementById('btn-rekap-sort-orig').addEventListener('click', () => sortRekapNames('orig'));
+  document.getElementById('btn-rekap-export-excel').addEventListener('click', () => executeMultiGroupRekapExport('excel'));
+  document.getElementById('btn-rekap-export-pdf').addEventListener('click', () => executeMultiGroupRekapExport('pdf'));
   document.getElementById('btn-save-peserta-matrix').addEventListener('click', saveGroupParticipantsMatrix);
 
    // Modal Kunci & Akses Edit Kegiatan
