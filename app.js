@@ -29,6 +29,7 @@ const STATE = {
   activeGroup: null,
   selectedReportGroupKey: null,
   selectedYear: String(new Date().getFullYear()),
+  selectedUnitDaftar: '',
   selectedReportIds: new Set(),
   selectedReportGroupKeys: new Set(),
   rekapModalState: null,
@@ -377,7 +378,66 @@ function setSelectedYear(newYear) {
   renderDaftarLaporanView();
   renderBackupDataView();
 }
+function matchesDaftarUnitFilter(g) {
+  if (!STATE.user || STATE.user.role !== 'admin') return true;
+  const sel = String(STATE.selectedUnitDaftar || '');
+  if (!sel) return true;
+  const gUnit = normKey(g && g.unitKerja);
+  if (sel === '__NO_UNIT__') return !gUnit;
+  return gUnit === normKey(sel);
+}
 
+function populateDaftarUnitFilter() {
+  const sel = document.getElementById('filter-unit-daftar');
+  if (!sel) return;
+
+  const unitMap = new Map();
+  const addUnit = (u) => {
+    const clean = String(u || '').trim();
+    const k = normKey(clean);
+    if (!k || k === 'administrator pusat' || unitMap.has(k)) return;
+    unitMap.set(k, clean);
+  };
+
+  (STATE.unitsCache || []).forEach(u => addUnit(u.namaUnit));
+  let hasNoUnit = false;
+  (STATE.groupsCache || []).forEach(g => {
+    const k = normKey(g.unitKerja);
+    if (k && k !== 'administrator pusat') addUnit(g.unitKerja);
+    else hasNoUnit = true;
+  });
+  (STATE.reportsCache || []).forEach(r => {
+    const k = normKey(r.unitKerja);
+    if (k && k !== 'administrator pusat') addUnit(r.unitKerja);
+    else hasNoUnit = true;
+  });
+
+  const sortedUnits = Array.from(unitMap.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  let html = '<option value="">🌐 Semua Unit Kerja</option>';
+  sortedUnits.forEach(u => {
+    html += `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`;
+  });
+  if (hasNoUnit) {
+    html += '<option value="__NO_UNIT__">— Tanpa Unit Kerja —</option>';
+  }
+  sel.innerHTML = html;
+
+  const prev = STATE.selectedUnitDaftar || '';
+  const validValues = new Set(['', ...sortedUnits, ...(hasNoUnit ? ['__NO_UNIT__'] : [])]);
+  if (validValues.has(prev)) {
+    sel.value = prev;
+  } else {
+    STATE.selectedUnitDaftar = '';
+    sel.value = '';
+  }
+}
+
+function setSelectedDaftarUnit(newUnit) {
+  STATE.selectedUnitDaftar = String(newUnit || '');
+  STATE.selectedReportGroupKeys.clear();
+  populateGroupBayarDropdown();
+  renderDaftarLaporanGroups();
+}
 // ==================== PDF TRUE-JUSTIFY (SPASI AMAN, ANTI-DEMPET) ====================
 function wrapParagraphLines(doc, text, firstLineW, otherLineW) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean);
@@ -875,6 +935,7 @@ function forceLogout(reasonMsg) {
   STATE.user = null;
   STATE.activeGroup = null;
 STATE.selectedReportGroupKey = null;
+  STATE.selectedUnitDaftar = '';
 STATE.selectedReportIds.clear();
    STATE.selectedReportGroupKeys.clear();
   STATE.rekapModalState = null;
@@ -1157,6 +1218,7 @@ function populateUnitDropdowns() {
     if (prevU && units.includes(prevU)) userSel.value = prevU;
   }
   window.toggleAddUserUnitField();
+   populateDaftarUnitFilter();
 }
 
 window.toggleAddUserUnitField = function () {
@@ -1276,6 +1338,7 @@ async function loadGroupsList(silent = false) {
     const res = await apiCall('listGroups', {}, silent);
     STATE.groupsCache = sortGroupsOldestFirst(res.groups || []);
      populateYearSelectors();
+     populateDaftarUnitFilter();
     renderGroupCards();
     populateGroupBayarDropdown();
     renderDaftarLaporanView();
@@ -5694,6 +5757,7 @@ async function loadReportsList(silent = false) {
     const res = await apiCall('listReports', {}, silent);
     STATE.reportsCache = res.reports || [];
      populateYearSelectors();
+     populateDaftarUnitFilter();
      renderBackupDataView();
     renderDaftarLaporanView();
     populateGroupBayarDropdown();
@@ -5793,7 +5857,7 @@ function canModifyGroupObj(g) {
 }
 
 function populateGroupBayarDropdown() {
-  const groups = buildReportGroupsSummary().filter(g => g.reports.length > 0);
+  const groups = buildReportGroupsSummary().filter(g => g.reports.length > 0 && matchesDaftarUnitFilter(g));
   const menu = document.getElementById('custom-group-menu');
   const hiddenInput = document.getElementById('select-kelompok-bayar');
   const labelEl = document.getElementById('custom-group-label');
@@ -5864,11 +5928,15 @@ function renderDaftarLaporanGroups() {
   if (!grid) return;
   const q = (document.getElementById('search-groups-list')?.value || '').toLowerCase();
   const groups = buildReportGroupsSummary().filter(g =>
+    matchesDaftarUnitFilter(g) &&
     (`${g.judulSk} ${g.nomorSk} ${g.unitKerja}`).toLowerCase().includes(q)
   );
 
   if (!groups.length) {
-    grid.innerHTML = '<div class="center muted" style="grid-column:1/-1;padding:24px;">Belum ada kelompok kegiatan tersimpan.</div>';
+    const unitLbl = STATE.selectedUnitDaftar === '__NO_UNIT__'
+      ? ' tanpa Unit Kerja'
+      : (STATE.selectedUnitDaftar ? ` untuk unit "${escapeHtml(STATE.selectedUnitDaftar)}"` : '');
+    grid.innerHTML = `<div class="center muted" style="grid-column:1/-1;padding:24px;">Belum ada kelompok kegiatan pada tahun ${escapeHtml(STATE.selectedYear)}${unitLbl}.</div>`;
     updateGroupRekapBar();
     return;
   }
@@ -12028,6 +12096,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const sel = document.getElementById(id);
     if (sel) sel.addEventListener('change', (e) => setSelectedYear(e.target.value));
   });
+   // Filter Unit Kerja Khusus Admin di Menu Daftar Laporan
+  const filterUnitDaftar = document.getElementById('filter-unit-daftar');
+  if (filterUnitDaftar) {
+    filterUnitDaftar.addEventListener('change', (e) => setSelectedDaftarUnit(e.target.value));
+  }
 
   // Multi Daftar Bayar (Tambah & Modal Pilih Cetak)
   document.getElementById('btn-add-daftar-bayar').addEventListener('click', () => {
