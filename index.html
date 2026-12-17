@@ -8,7 +8,7 @@
   <link rel="shortcut icon" type="image/svg+xml" href="favicon.svg">
   <link rel="apple-touch-icon" href="logo-unima.png">
   <meta name="theme-color" content="#1e3a8a">
-  <link rel="stylesheet" href="styles.css?v=5.5">
+  <link rel="stylesheet" href="styles.css?v=5.6">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js" defer></script>
@@ -587,16 +587,22 @@
         <!-- TAMPILAN 2A: DAFTAR KELOMPOK KEGIATAN + TOTAL KOTOR & BERSIH -->
         <div id="reports-groups-view" class="card card-3d">
           <div class="card-header">
-              <h3>📁 Daftar Kelompok Kegiatan</h3>
-              <div class="inline-controls">
-                <div class="year-filter-pill">
-                  <span>📅 Tahun:</span>
-                  <select id="filter-year-daftar" class="year-select"></select>
-                </div>
-                <input type="text" id="search-groups-list" placeholder="Cari kelompok SK, nomor SK, atau unit..." style="min-width:210px;">
-                <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-reports">↻ Refresh</button>
+            <h3>📁 Daftar Kelompok Kegiatan</h3>
+            <div class="inline-controls">
+              <div class="year-filter-pill">
+                <span>📅 Tahun:</span>
+                <select id="filter-year-daftar" class="year-select"></select>
               </div>
+              <div class="year-filter-pill admin-only hidden" id="filter-unit-daftar-wrap">
+                <span>🏢 Unit:</span>
+                <select id="filter-unit-daftar" class="year-select unit-filter-select">
+                  <option value="">🌐 Semua Unit Kerja</option>
+                </select>
+              </div>
+              <input type="text" id="search-groups-list" placeholder="Cari kelompok SK, nomor SK, atau unit..." style="min-width:210px;">
+              <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-reports">↻ Refresh</button>
             </div>
+          </div>
           <!-- BAR AKSI REKAP MULTI-KELOMPOK -->
           <div id="group-rekap-bar" class="group-rekap-bar">
             <label class="group-check-label">
@@ -1260,6 +1266,6 @@
       </div>
     </div>
   </div>
-  <script src="app.js?v=4.28" defer></script>
+  <script src="app.js?v=4.30" defer></script>
 </body>
 </html>
